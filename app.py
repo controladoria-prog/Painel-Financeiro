@@ -2869,19 +2869,22 @@ def _lojas_individuais_das_abas(abas):
 # PARTICIPAÇÃO DAS LOJAS NO FATURAMENTO DO GRUPO (08/12/2026)
 # ---------------------------------------------------------------------------
 # Pedido: ver quantos % do faturamento do grupo cada loja representa -- só nas
-# visões LJ - G&A (as 13 lojas) e ABPR + VD (2 ABPR + 5 VD). O "grupo" é a
+# visões LJ - G&A (as 13 lojas), ABPR + VD (2 ABPR + 5 VD) e, pedida depois,
+# CONSOLIDADO - G&A (as 20: ABPR + VD + as 13 lojas). O "grupo" é a
 # própria visão: a fatia é sobre a SOMA das lojas que a formam
 # (VISOES_CONSOLIDADAS), então as fatias fecham em 100%. O faturamento é a
 # linha 1 da DRE (Receita Operacional Bruta), a mesma base do bloco "Despesa
 # sobre o faturamento, por loja" do Painel Executivo.
 # No mesmo dia, depois de ver a tela: a tabela passou a ser MÊS A MÊS (a fatia
-# muda de um mês para o outro) e o Excel ganhou uma célula para digitar um
-# valor, que a planilha distribui pelas lojas com a % de cada mês -- por
-# FÓRMULA, para o valor poder ser trocado sem voltar ao painel.
-VISOES_COM_PARTICIPACAO_NO_FATURAMENTO = ("LJ - G&A", "ABPR + VD")
+# muda de um mês para o outro) e o Excel ganhou as células para digitar o
+# valor a distribuir -- UMA POR MÊS --, que a planilha reparte pelas lojas com
+# a % daquele mês, por FÓRMULA (o valor pode ser trocado sem voltar ao
+# painel). A 1ª aba é só o valor distribuído; faturamento e % ficam na 2ª.
+VISOES_COM_PARTICIPACAO_NO_FATURAMENTO = ("LJ - G&A", "ABPR + VD", "CONSOLIDADO - G&A")
 LINHA_FATURAMENTO_DRE = "1 - Receita Operacional Bruta"
-ABA_EXCEL_PARTICIPACAO = "Rateio"
-CELULA_VALOR_A_DISTRIBUIR = "B4"
+ABA_EXCEL_RATEIO = "Valor distribuído"
+ABA_EXCEL_FATURAMENTO = "Faturamento e %"
+LINHA_VALOR_A_DISTRIBUIR = 5                 # a linha das células amarelas, na 1ª aba
 FORMATO_EXCEL_VALOR_RATEIO = "#,##0.00"
 # Fatia com duas casas: 7,69% e 7,72% não podem virar o mesmo 7,7%.
 FORMATO_EXCEL_FATIA = "0.00%"
@@ -2953,122 +2956,159 @@ def participacao_mensal_das_lojas(faturamento_por_loja, meses):
 
 
 def participacao_mensal_para_excel_bytes(visao, resumo, rotulos_dos_meses=None, rotulo_periodo="",
-                                         valor_a_distribuir=None):
-    """O .xlsx da participação mês a mês: a aba "Rateio" com três blocos, um
-    embaixo do outro -- 1) o faturamento de cada loja, 2) a % do grupo e 3) o
-    valor da célula amarela (CELULA_VALOR_A_DISTRIBUIR) distribuído pela % de
-    cada loja em cada mês. Os blocos 2 e 3 são FÓRMULAS: digitar o valor (ou
-    corrigir um faturamento) refaz a conta na própria planilha. O resultado
-    de cada fórmula vai gravado junto, para a planilha não abrir vazia no
-    modo protegido do Excel. `resumo` é o de participacao_mensal_das_lojas."""
+                                         valores_a_distribuir=None):
+    """O .xlsx da participação mês a mês, em DUAS abas. A primeira
+    (ABA_EXCEL_RATEIO) é só o valor distribuído: uma célula amarela por mês
+    (linha LINHA_VALOR_A_DISTRIBUIR) recebe o valor daquele mês, e cada loja
+    fica com o valor do mês × a % dela no faturamento do grupo naquele mês.
+    A segunda (ABA_EXCEL_FATURAMENTO) guarda a base: o faturamento de cada
+    loja e a % do grupo. A % e a distribuição são FÓRMULAS -- digitar o valor
+    (ou corrigir um faturamento) refaz a conta na própria planilha -- e o
+    resultado de cada uma vai gravado junto, para a planilha não abrir vazia
+    no modo protegido do Excel. `resumo` é o de participacao_mensal_das_lojas;
+    `valores_a_distribuir` ({mês: valor}, opcional) já preenche as células."""
     lojas, meses = list(resumo["lojas"]), list(resumo["meses"])
     nomes = {mes: str((rotulos_dos_meses or {}).get(mes, mes)) for mes in meses}
-    # A coluna do período (chave None) só existe com mais de um mês: com um
+    # A última coluna (TOTAL / PERÍODO) só existe com mais de um mês: com um
     # só ela repetiria o próprio mês.
-    chaves = meses + ([None] if len(meses) > 1 else [])
-    ultima_coluna = 1 + len(chaves)
-    valor = float(valor_a_distribuir or 0.0)
-    ref_valor = "$" + re.sub(r"(\d+)$", r"$\1", CELULA_VALOR_A_DISTRIBUIR)        # B4 -> $B$4
-
-    def _faturou(loja, chave):
-        return resumo["valor_periodo"][loja] if chave is None else resumo["valor"][loja][chave]
-
-    def _fatia(loja, chave):                                                      # fração (0 a 1)
-        return (resumo["pct_periodo"][loja] if chave is None else resumo["pct"][loja][chave]) / 100.0
+    varios = len(meses) > 1
+    ultima_coluna = 1 + len(meses) + (1 if varios else 0)
+    letra_ultimo_mes = get_column_letter(1 + len(meses))
+    informados = {mes: float(valor) for mes, valor in (valores_a_distribuir or {}).items()
+                  if mes in meses and valor is not None}
+    ref_base = "'" + ABA_EXCEL_FATURAMENTO.replace("'", "''") + "'!"
 
     wb = Workbook()
-    ws = wb.active
-    ws.title = ABA_EXCEL_PARTICIPACAO
+    rateio = wb.active
+    rateio.title = ABA_EXCEL_RATEIO
+    base = wb.create_sheet(ABA_EXCEL_FATURAMENTO)
     negrito = Font(bold=True)
-    fundo_titulo = PatternFill("solid", fgColor=COR_CABECALHO_EXCEL)
+    branco = Font(bold=True, color="FFFFFF")
+    fundo_escuro = PatternFill("solid", fgColor=COR_CABECALHO_EXCEL)
     fundo_cabecalho = PatternFill("solid", fgColor="E7ECEF")
+    fundo_entrada = PatternFill("solid", fgColor="FFF2CC")
+    lado_entrada = Side(style="medium", color="BF9000")
     borda_total = Border(top=Side(style="thin", color="808080"))
-    resultados = {}          # {coordenada: resultado da fórmula}
+    resultados = {ABA_EXCEL_RATEIO: {}, ABA_EXCEL_FATURAMENTO: {}}      # {aba: {coordenada: resultado da fórmula}}
+    periodo = f"Período: {rotulo_periodo}. " if rotulo_periodo else ""
+    gerado = f"Gerado em {datetime.now(FUSO_BR):%d/%m/%Y %H:%M}."
 
-    ws["A1"] = f"Participação das lojas no faturamento — {visao}"
-    ws["A1"].font = Font(bold=True, size=14)
-    ws["A2"] = ("Faturamento = linha 1 da DRE (Receita Operacional Bruta). "
-                + (f"Período: {rotulo_periodo}. " if rotulo_periodo else "")
-                + f"Gerado em {datetime.now(FUSO_BR):%d/%m/%Y %H:%M}.")
-    ws["A2"].font = Font(italic=True, color="595959")
-    ws["A4"] = "Valor a distribuir (R$)"
-    ws["A4"].font = negrito
-    entrada = ws[CELULA_VALOR_A_DISTRIBUIR]
-    if valor_a_distribuir is not None:
-        entrada.value = valor
-    entrada.number_format = FORMATO_EXCEL_VALOR_RATEIO
-    entrada.font = Font(bold=True, size=12)
-    entrada.fill = PatternFill("solid", fgColor="FFF2CC")
-    lado = Side(style="medium", color="BF9000")
-    entrada.border = Border(left=lado, right=lado, top=lado, bottom=lado)
-    ws["C4"] = "← digite o valor na célula amarela: o bloco 3 distribui esse valor pela % de cada loja em cada mês."
-    ws["C4"].font = Font(italic=True, color="7F6000")
-
-    def _numero(linha, coluna, conteudo, formato, resultado=None, destaque=False):
+    def _numero(ws, linha, coluna, conteudo, formato, resultado=None, destaque=False):
         celula = ws.cell(row=linha, column=coluna, value=conteudo)
         celula.number_format = formato
         if destaque:
             celula.font, celula.border = negrito, borda_total
         if resultado is not None:
-            resultados[celula.coordinate] = float(resultado)
+            resultados[ws.title][celula.coordinate] = float(resultado)
+        return celula
 
-    def _abrir_bloco(linha_titulo, titulo, rotulo_da_ultima):
+    def _topo(ws, titulo, nota):
+        ws["A1"] = titulo
+        ws["A1"].font = Font(bold=True, size=14)
+        ws["A2"] = nota
+        ws["A2"].font = Font(italic=True, color="595959")
+
+    def _faixa(ws, linha, texto):
         for coluna in range(1, ultima_coluna + 1):
-            ws.cell(row=linha_titulo, column=coluna).fill = fundo_titulo
-        ws.cell(row=linha_titulo, column=1, value=titulo).font = Font(bold=True, color="FFFFFF")
-        textos = ["Loja"] + [nomes[mes] for mes in meses] + ([rotulo_da_ultima] if len(chaves) > len(meses) else [])
+            ws.cell(row=linha, column=coluna).fill = fundo_escuro
+        ws.cell(row=linha, column=1, value=texto).font = branco
+
+    def _cabecalho(ws, linha, rotulo_da_ultima, fonte, fundo):
+        textos = ["Loja"] + [nomes[mes] for mes in meses] + ([rotulo_da_ultima] if varios else [])
         for coluna, texto in enumerate(textos, start=1):
-            celula = ws.cell(row=linha_titulo + 1, column=coluna, value=texto)
-            celula.font, celula.fill = negrito, fundo_cabecalho
+            celula = ws.cell(row=linha, column=coluna, value=texto)
+            celula.font, celula.fill = fonte, fundo
             celula.alignment = Alignment(horizontal="left" if coluna == 1 else "right")
 
-    # Linha da 1ª loja e do TOTAL de cada bloco (título e cabeçalho ficam nas
-    # duas linhas de cima; uma linha em branco separa os blocos).
-    primeira = [8 + bloco * (len(lojas) + 4) for bloco in range(3)]
-    linha_total = [linha + len(lojas) for linha in primeira]
-    _abrir_bloco(primeira[0] - 2, "1 · FATURAMENTO (R$)", "PERÍODO")
-    _abrir_bloco(primeira[1] - 2, "2 · % DO GRUPO — fatia de cada loja no faturamento do mês", "PERÍODO")
-    _abrir_bloco(primeira[2] - 2,
-                 f"3 · VALOR DISTRIBUÍDO (R$) — valor da célula {CELULA_VALOR_A_DISTRIBUIR} × % da loja no mês",
-                 "PELA % DO PERÍODO")
-    for bloco in range(3):
+    def _lojas_e_total(ws, primeira_linha):
         for posicao, loja in enumerate(lojas):
-            ws.cell(row=primeira[bloco] + posicao, column=1, value=loja)
-        celula = ws.cell(row=linha_total[bloco], column=1, value=f"TOTAL — {visao}")
+            ws.cell(row=primeira_linha + posicao, column=1, value=loja)
+        celula = ws.cell(row=primeira_linha + len(lojas), column=1, value=f"TOTAL — {visao}")
         celula.font, celula.border = negrito, borda_total
-    for coluna, chave in enumerate(chaves, start=2):
-        letra = get_column_letter(coluna)
-        for posicao, loja in enumerate(lojas):
-            linha_fat = primeira[0] + posicao
-            linha_pct = primeira[1] + posicao
-            if chave is None:
-                _numero(linha_fat, coluna, f"=SUM(B{linha_fat}:{get_column_letter(coluna - 1)}{linha_fat})",
-                        FORMATO_EXCEL_VALOR_RATEIO, _faturou(loja, None))
-            else:
-                _numero(linha_fat, coluna, _faturou(loja, chave), FORMATO_EXCEL_VALOR_RATEIO)
-            _numero(linha_pct, coluna,
-                    f"=IF({letra}${linha_total[0]}=0,0,{letra}{linha_fat}/{letra}${linha_total[0]})",
-                    FORMATO_EXCEL_FATIA, _fatia(loja, chave))
-            _numero(primeira[2] + posicao, coluna, f"={ref_valor}*{letra}{linha_pct}",
-                    FORMATO_EXCEL_VALOR_RATEIO, valor * _fatia(loja, chave))
-        soma_fatias = sum(_fatia(loja, chave) for loja in lojas)
-        total_faturado = resumo["total_periodo"] if chave is None else resumo["total_mes"][chave]
-        _numero(linha_total[0], coluna, f"=SUM({letra}{primeira[0]}:{letra}{linha_total[0] - 1})",
-                FORMATO_EXCEL_VALOR_RATEIO, total_faturado, destaque=True)
-        _numero(linha_total[1], coluna, f"=SUM({letra}{primeira[1]}:{letra}{linha_total[1] - 1})",
-                FORMATO_EXCEL_FATIA, soma_fatias, destaque=True)
-        _numero(linha_total[2], coluna, f"=SUM({letra}{primeira[2]}:{letra}{linha_total[2] - 1})",
-                FORMATO_EXCEL_VALOR_RATEIO, valor * soma_fatias, destaque=True)
 
-    ws.column_dimensions["A"].width = 30
+    # ---- 2ª aba, a base: faturamento (bloco 1) e % do grupo (bloco 2). Vem
+    # primeiro no código porque a 1ª aba aponta para as linhas da %.
+    _topo(base, f"Faturamento e % do grupo — {visao}",
+          "Faturamento = linha 1 da DRE (Receita Operacional Bruta). " + periodo + gerado)
+    fat_1 = 6                                    # linha da 1ª loja no bloco do faturamento
+    fat_total = fat_1 + len(lojas)
+    pct_1 = fat_total + 4                        # linha da 1ª loja no bloco da %
+    pct_total = pct_1 + len(lojas)
+    _faixa(base, fat_1 - 2, "1 · FATURAMENTO (R$)")
+    _cabecalho(base, fat_1 - 1, "PERÍODO", negrito, fundo_cabecalho)
+    _lojas_e_total(base, fat_1)
+    _faixa(base, pct_1 - 2, "2 · % DO GRUPO — fatia de cada loja no faturamento do mês")
+    _cabecalho(base, pct_1 - 1, "PERÍODO", negrito, fundo_cabecalho)
+    _lojas_e_total(base, pct_1)
     for coluna in range(2, ultima_coluna + 1):
-        ws.column_dimensions[get_column_letter(coluna)].width = 17
-    if len(chaves) > len(meses):                       # "PELA % DO PERÍODO" não cabe em 17
-        ws.column_dimensions[get_column_letter(ultima_coluna)].width = 23
-    ws.freeze_panes = "B1"
+        letra = get_column_letter(coluna)
+        mes = meses[coluna - 2] if coluna - 2 < len(meses) else None       # None = a coluna do período
+        soma_fatias = 0.0
+        for posicao, loja in enumerate(lojas):
+            linha_fat = fat_1 + posicao
+            if mes is None:
+                fatia = resumo["pct_periodo"][loja] / 100.0
+                _numero(base, linha_fat, coluna, f"=SUM(B{linha_fat}:{letra_ultimo_mes}{linha_fat})",
+                        FORMATO_EXCEL_VALOR_RATEIO, resumo["valor_periodo"][loja])
+            else:
+                fatia = resumo["pct"][loja][mes] / 100.0
+                _numero(base, linha_fat, coluna, resumo["valor"][loja][mes], FORMATO_EXCEL_VALOR_RATEIO)
+            soma_fatias += fatia
+            _numero(base, pct_1 + posicao, coluna,
+                    f"=IF({letra}${fat_total}=0,0,{letra}{linha_fat}/{letra}${fat_total})", FORMATO_EXCEL_FATIA, fatia)
+        _numero(base, fat_total, coluna, f"=SUM({letra}{fat_1}:{letra}{fat_total - 1})", FORMATO_EXCEL_VALOR_RATEIO,
+                resumo["total_periodo"] if mes is None else resumo["total_mes"][mes], destaque=True)
+        _numero(base, pct_total, coluna, f"=SUM({letra}{pct_1}:{letra}{pct_total - 1})", FORMATO_EXCEL_FATIA,
+                soma_fatias, destaque=True)
+
+    # ---- 1ª aba: só o valor distribuído, com uma célula amarela por mês.
+    _topo(rateio, f"Valor distribuído pelas lojas — {visao}",
+          "Digite nas células amarelas o valor de cada mês: cada loja recebe o valor do mês × a % dela no "
+          f"faturamento do grupo naquele mês (aba \"{ABA_EXCEL_FATURAMENTO}\"). " + periodo + gerado)
+    linha_valor = LINHA_VALOR_A_DISTRIBUIR
+    rat_1 = linha_valor + 1
+    rat_total = rat_1 + len(lojas)
+    _cabecalho(rateio, linha_valor - 1, "TOTAL", branco, fundo_escuro)
+    rateio.cell(row=linha_valor, column=1, value="Valor a distribuir (R$)").font = negrito
+    _lojas_e_total(rateio, rat_1)
+    distribuido_por_loja = {loja: 0.0 for loja in lojas}
+    for coluna, mes in enumerate(meses, start=2):
+        letra = get_column_letter(coluna)
+        entrada = rateio.cell(row=linha_valor, column=coluna, value=informados.get(mes))
+        entrada.number_format = FORMATO_EXCEL_VALOR_RATEIO
+        entrada.font, entrada.fill = negrito, fundo_entrada
+        entrada.border = Border(left=lado_entrada, right=lado_entrada, top=lado_entrada, bottom=lado_entrada)
+        distribuido_no_mes = 0.0
+        for posicao, loja in enumerate(lojas):
+            parcela = informados.get(mes, 0.0) * resumo["pct"][loja][mes] / 100.0
+            distribuido_no_mes += parcela
+            distribuido_por_loja[loja] += parcela
+            _numero(rateio, rat_1 + posicao, coluna, f"={letra}${linha_valor}*{ref_base}{letra}{pct_1 + posicao}",
+                    FORMATO_EXCEL_VALOR_RATEIO, parcela)
+        _numero(rateio, rat_total, coluna, f"=SUM({letra}{rat_1}:{letra}{rat_total - 1})",
+                FORMATO_EXCEL_VALOR_RATEIO, distribuido_no_mes, destaque=True)
+    if varios:
+        letra = get_column_letter(ultima_coluna)
+        _numero(rateio, linha_valor, ultima_coluna, f"=SUM(B{linha_valor}:{letra_ultimo_mes}{linha_valor})",
+                FORMATO_EXCEL_VALOR_RATEIO, sum(informados.values())).font = negrito
+        for posicao, loja in enumerate(lojas):
+            linha = rat_1 + posicao
+            _numero(rateio, linha, ultima_coluna, f"=SUM(B{linha}:{letra_ultimo_mes}{linha})",
+                    FORMATO_EXCEL_VALOR_RATEIO, distribuido_por_loja[loja]).font = negrito
+        _numero(rateio, rat_total, ultima_coluna, f"=SUM({letra}{rat_1}:{letra}{rat_total - 1})",
+                FORMATO_EXCEL_VALOR_RATEIO, sum(distribuido_por_loja.values()), destaque=True)
+
+    for ws in (rateio, base):
+        ws.column_dimensions["A"].width = 30
+        for coluna in range(2, ultima_coluna + 1):
+            ws.column_dimensions[get_column_letter(coluna)].width = 17
+        if varios:
+            ws.column_dimensions[get_column_letter(ultima_coluna)].width = 19
+    rateio.freeze_panes = f"B{rat_1}"            # meses e valores a distribuir ficam à vista ao rolar as lojas
+    base.freeze_panes = "B1"
     buffer = io.BytesIO()
     wb.save(buffer)
-    return gravar_valores_calculados(buffer.getvalue(), {ABA_EXCEL_PARTICIPACAO: resultados})[0]
+    return gravar_valores_calculados(buffer.getvalue(), resultados)[0]
 
 
 def bloco_participacao_no_faturamento(visao, dados_por_loja, colunas, rotulo, rotulos_dos_meses=None,
@@ -3080,7 +3120,7 @@ def bloco_participacao_no_faturamento(visao, dados_por_loja, colunas, rotulo, ro
     `rotulos_dos_meses` o nome de cada mês ({coluna: "JANEIRO"}).
     `total_da_visao` é o faturamento da própria aba da visão no período, para
     conferir com a soma das lojas. O Excel é o de
-    participacao_mensal_para_excel_bytes (com a célula do valor a distribuir).
+    participacao_mensal_para_excel_bytes (com um valor a distribuir por mês).
     Devolve a tabela da tela (None sem lojas, sem período ou sem faturamento)."""
     import html as _html
 
@@ -3116,8 +3156,8 @@ def bloco_participacao_no_faturamento(visao, dados_por_loja, colunas, rotulo, ro
         + (", mês a mês" if varios else "")
         + " (linha 1 da DRE, Receita Operacional Bruta)."
         + (" Em cada mês as fatias somam 100%; embaixo da % vai o faturamento da loja no mês." if varios else "")
-        + f" Período: {rotulo} — segue a barra lateral. O Excel traz uma célula para digitar um valor, que a"
-          " planilha distribui pelas lojas com a % de cada mês.")
+        + f" Período: {rotulo} — segue a barra lateral. O Excel traz uma célula por mês para digitar o valor a"
+          " distribuir: a planilha reparte cada valor pelas lojas com a % daquele mês.")
 
     def _pct(valor):
         return f"{valor:.2f}%".replace(".", ",")
@@ -3170,7 +3210,7 @@ def bloco_participacao_no_faturamento(visao, dados_por_loja, colunas, rotulo, ro
         unsafe_allow_html=True)
 
     # A tabela da tela (a fatia de cada mês e o período). O Excel é montado à
-    # parte, com as fórmulas e a célula do valor a distribuir.
+    # parte, com as fórmulas e as células do valor a distribuir.
     col_fat, col_pct = f"Faturamento ({rotulo_total})", ("% no período" if varios else "% do grupo")
     registros = []
     for loja in resumo["lojas"]:
@@ -3189,9 +3229,9 @@ def bloco_participacao_no_faturamento(visao, dados_por_loja, colunas, rotulo, ro
         return participacao_mensal_para_excel_bytes(visao, resumo, rotulos_dos_meses=rotulos, rotulo_periodo=rotulo)
 
     botao_excel(tabela, nome_arquivo=f"Participacao no faturamento {visao}", gerador=_gerar_excel,
-                rotulo="📥 Baixar em Excel · com a célula para distribuir um valor",
-                ajuda="Planilha com o faturamento e a % de cada loja mês a mês, e uma célula para digitar um valor "
-                      "e distribuí-lo pelas lojas com a % de cada mês.")
+                rotulo="📥 Baixar em Excel · com um valor por mês para distribuir",
+                ajuda="Planilha em duas abas: na primeira, uma célula por mês para digitar o valor a distribuir "
+                      "pelas lojas; na segunda, o faturamento e a % de cada loja mês a mês.")
 
     avisos = []
     if resumo["sem_faturamento"]:
@@ -21735,7 +21775,7 @@ with tab1:
             )
 
         # Participação das lojas no faturamento (08/12/2026): só nas visões
-        # LJ - G&A e ABPR + VD. As 21 unidades já ficam em cache por causa das
+        # LJ - G&A, ABPR + VD e CONSOLIDADO - G&A. As 21 unidades já ficam em cache por causa das
         # "lojas que explicam o gap"; a visão só escolhe quais entram na conta.
         # Mês a mês: os meses são os do período da barra lateral (cols_kpi --
         # em "Mês Selecionado", de janeiro até o mês escolhido).
