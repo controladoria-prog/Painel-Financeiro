@@ -1,5 +1,5 @@
 {
- "data": "2026-12-04",
+ "data": "2026-12-08",
  "meses": {
   "01/2026": {
    "3 - Receita Operacional Liquida": 7498373.2,
@@ -395,13 +395,13 @@
    "3 - Receita Operacional Liquida": 13548294.650000002,
    "2 - Deduções da Receita Operacional Bruta": 0.0,
    "4 - Custo das Vendas": -5591761.449999999,
-   "11 - EBITDA": 5419595.79,
+   "11 - EBITDA": 5415147.44,
    "6.1 - Comissões sobre Vendas": 0.0,
    "6.2 - Taxa com Cartão de Crédito / Débito": -99749.81,
    "6.3 - POS Cartões": -82613.72,
    "6.4 - Taxa Omnichannel": 0.0,
    "6.5 - Taxa de Emissão de Boleto / Boleto Garantido": -256773.65,
-   "6.6 - Material de Embalagem": -178970.87,
+   "6.6 - Material de Embalagem": -179020.66999999998,
    "6.7 - Material Auxiliar de Embalagem (MAE)": 0.0,
    "6.8 - Serviço de Entrega": -3480.54,
    "6.9 - GB Envios": 0.0,
@@ -419,16 +419,16 @@
    "6.21 - Fidelidade Marketplace (Meu Clube Multi)": -13875.37,
    "6.22 - Taxa de Remuneração de Esforços de Tech (RET)": -127546.62,
    "6.23 - Infra Estrutura Tecnológica (VSAT)": 0.0,
-   "6.24 - Esforços de Marketing": -353341.15,
+   "6.24 - Esforços de Marketing": -353413.65,
    "6.25 - PDD": 0.0,
    "8.1 - Despesas Estruturais": -94786.06,
    "8.2 - Despesas com Comunicação": -19147.62,
    "8.3 - Pessoal": -509855.07999999996,
    "8.4 - Taxa de Ocupação": -104602.85,
    "8.5 - Despesas com Veículos": -4632.849999999999,
-   "8.6 - Despesas Administrativas": -74033.93999999999,
-   "8.7 - Despesas Gerais": -33970.36,
-   "8.8 - Serviços de Terceiros": -458058.5
+   "8.6 - Despesas Administrativas": -76764.29,
+   "8.7 - Despesas Gerais": -34766.06,
+   "8.8 - Serviços de Terceiros": -458858.5
   }
  }
 }
