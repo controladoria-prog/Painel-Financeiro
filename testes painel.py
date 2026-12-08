@@ -61,6 +61,10 @@ DEPENDENCIAS = {
     # Lançamentos que compõem a linha da DRE (10/11/2026).
     "lancamentos_da_linha_dre": ["numeros_das_linhas_dre", "_texto_do_diario", "_numero_linha_dre", "_normalizar_texto"],
     "numeros_das_linhas_dre": ["_numero_linha_dre"],
+    # Participação das lojas no faturamento do grupo (08/12/2026).
+    "visao_com_participacao": ["_normalizar_nome_aba"],
+    "bloco_participacao_no_faturamento": ["participacao_das_lojas", "get_valor_consolidado_multi", "formata_brl",
+                                          "html_compacto", "botao_excel"],
     "filtrar_lancamentos_por_texto": ["_sem_acentos_maiusculo"],
     "_sem_acentos_maiusculo": ["_normalizar_texto"],
     "bloco_lancamentos_da_linha_dre": ["lancamentos_da_linha_dre", "filtrar_lancamentos_por_texto",
@@ -305,6 +309,11 @@ CONSTANTES_DE_DEPENDENCIA = {
     "lancamentos_da_linha_dre": ["COLUNAS_LANCAMENTOS_DRE"],
     # Forecast rolling com mês em aberto e pendências (12/11/2026).
     "deltas_de_fechamento_por_mes": ["IMPACTO_FECHAMENTO_EBITDA"],
+    # Participação das lojas no faturamento do grupo (08/12/2026).
+    "visao_com_participacao": ["VISOES_COM_PARTICIPACAO_NO_FATURAMENTO"],
+    "bloco_participacao_no_faturamento": ["VISOES_CONSOLIDADAS", "GRUPO_ABPR", "GRUPO_VD", "GRUPO_LJ_GA",
+                                          "GRUPO_LJ_CONSOLIDADO", "LINHA_FATURAMENTO_DRE", "FORMATO_EXCEL_PCT_2_CASAS",
+                                          "COLORS", "FONT_DISPLAY", "FONTE_MONO"],
     "bloco_lancamentos_da_linha_dre": ["TETO_LANCAMENTOS_DRE_NA_TELA", "COLORS"],
 }
 
@@ -11074,6 +11083,119 @@ class TesteForecastRollingDoAno(unittest.TestCase):
         self.assertIn("Restante do mês aberto", secao); self.assertIn("Falta lançar", secao)
         self.assertNotIn("_projetar_linha_fc", FONTE); self.assertNotIn("Meses já realizados", FONTE)
         self.assertIn('name="Lançado"', secao)
+
+
+class TesteParticipacaoNoFaturamento(unittest.TestCase):
+    """08/12/2026: nas visoes LJ - G&A e ABPR + VD, a Visao Geral mostra quanto
+    do faturamento do grupo vem de cada loja. O grupo e a propria visao: a
+    fatia e sobre a soma das lojas que a formam, e fecha em 100%."""
+
+    class _StFalso:
+        def __init__(self):
+            self.chamadas = []
+            self.session_state = {}
+
+        def markdown(self, texto, **k):
+            self.chamadas.append(("markdown", texto))
+
+        def caption(self, texto, **k):
+            self.chamadas.append(("caption", texto))
+
+        def download_button(self, rotulo, **k):
+            self.chamadas.append(("download", rotulo, k.get("data"), k.get("file_name")))
+            return False
+
+    @classmethod
+    def setUpClass(cls):
+        cls.st = cls._StFalso()
+        cls.ns = carregar(["participacao_das_lojas", "visao_com_participacao", "bloco_participacao_no_faturamento",
+                           "tabela_para_excel_bytes"], extras={"st": cls.st})
+
+    def setUp(self):
+        self.st.chamadas.clear()
+        self.ns["_CONTADOR_EXCEL"]["n"] = 0
+
+    def _dados(self, lojas, sem=()):
+        dados = {}
+        for i, loja in enumerate(lojas, start=1):
+            if loja in sem:
+                continue
+            df = pd.DataFrame({"Nome": ["1 - Receita Operacional Bruta", "1.1 - Vendas", "3 - Receita Operacional Liquida"],
+                               "10/2026": [100.0 * i, 100.0 * i, 80.0 * i], "11/2026": [300.0, 300.0, 240.0]})
+            dados[loja] = (pd.DataFrame(), df)
+        return dados
+
+    def test_fatias_fecham_em_cem_e_saem_da_maior_para_a_menor(self):
+        linhas, total = self.ns["participacao_das_lojas"]({"A": 100.0, "B": 300.0, "C": 0.0, "D": None})
+        self.assertEqual(total, 400.0)
+        self.assertEqual([(d["loja"], d["pct"]) for d in linhas], [("B", 75.0), ("A", 25.0), ("C", 0.0), ("D", 0.0)])
+        self.assertAlmostEqual(sum(d["pct"] for d in linhas), 100.0)
+        zerado, total0 = self.ns["participacao_das_lojas"]({"A": 0.0, "B": 0.0})
+        self.assertEqual((total0, [d["pct"] for d in zerado]), (0.0, [0.0, 0.0]), "total zero nao vira divisao por zero")
+        self.assertEqual(self.ns["participacao_das_lojas"]({}), ([], 0))
+
+    def test_so_as_duas_visoes_pedidas_mostram_o_bloco(self):
+        visao = self.ns["visao_com_participacao"]
+        self.assertEqual(self.ns["VISOES_COM_PARTICIPACAO_NO_FATURAMENTO"], ("LJ - G&A", "ABPR + VD"))
+        self.assertEqual(visao(["LJ - G&A"]), "LJ - G&A"); self.assertEqual(visao(["ABPR + VD"]), "ABPR + VD")
+        self.assertEqual(visao(["lj \u2013 g&a"]), "LJ - G&A", "tolera caixa e travessao, como as outras visoes")
+        for outra in (["LJ CONSOLIDADO"], ["DRE CONSOLIDADO"], ["CONSOLIDADO - G&A"], ["VD CONSOLIDADO"],
+                      ["LJ MARECHAL 6039"], ["LJ - G&A", "ABPR + VD"], [], None):
+            self.assertIsNone(visao(outra), outra)
+        ns = carregar([], ["VISOES_CONSOLIDADAS"])
+        for nome in self.ns["VISOES_COM_PARTICIPACAO_NO_FATURAMENTO"]:
+            self.assertIn(nome, ns["VISOES_CONSOLIDADAS"])
+        self.assertEqual(len(ns["VISOES_CONSOLIDADAS"]["LJ - G&A"]), 13); self.assertEqual(len(ns["VISOES_CONSOLIDADAS"]["ABPR + VD"]), 7)
+        self.assertNotIn("ESCRIT MATRIZ 6037", ns["VISOES_CONSOLIDADAS"]["LJ - G&A"], "o escritorio nao e loja deste grupo")
+
+    def test_o_bloco_mostra_mes_e_acumulado_e_confere_com_a_aba_da_visao(self):
+        lojas = list(self.ns["VISOES_CONSOLIDADAS"]["ABPR + VD"])
+        bloco = self.ns["bloco_participacao_no_faturamento"]
+        # mes selecionado (novembro: 300 em cada loja) + acumulado (out + nov)
+        tabela = bloco("ABPR + VD", self._dados(lojas), ["11/2026"], "Mês de NOVEMBRO",
+                       colunas_acumulado=["10/2026", "11/2026"], rotulo_acumulado="Acumulado YTD até NOVEMBRO",
+                       total_da_visao=2100.0)
+        self.assertEqual(len(tabela), 8, "7 lojas + total")
+        col_pct, col_pct_ac = "% do grupo (Mês de NOVEMBRO)", "% do grupo (Acumulado YTD até NOVEMBRO)"
+        self.assertTrue(all(abs(v - 100.0 / 7) < 1e-9 for v in tabela[col_pct].iloc[:-1]), "novembro: fatias iguais")
+        self.assertAlmostEqual(tabela[col_pct].iloc[:-1].sum(), 100.0); self.assertEqual(tabela[col_pct].iloc[-1], 100.0)
+        self.assertAlmostEqual(tabela["Faturamento (Mês de NOVEMBRO)"].iloc[-1], 2100.0)
+        # acumulado: loja i fatura 100*i + 300 -> total 2800 + 2100 = 4900
+        ac = dict(zip(tabela["Loja"], tabela[col_pct_ac]))
+        self.assertAlmostEqual(ac[lojas[6]], (700.0 + 300.0) / 4900.0 * 100); self.assertAlmostEqual(ac[lojas[0]], 400.0 / 4900.0 * 100)
+        html = next(c[1] for c in self.st.chamadas if c[0] == "markdown" and "<table" in c[1])
+        self.assertIn("14,29%", html); self.assertIn("100,00%", html); self.assertIn("TOTAL — ABPR + VD", html)
+        self.assertIn("Faturamento · Acumulado YTD até NOVEMBRO", html)
+        self.assertFalse(any(c[0] == "caption" and "difere" in c[1] for c in self.st.chamadas), "soma das lojas = aba da visao: sem aviso")
+        # o Excel leva a fatia com duas casas
+        baixar = next(c for c in self.st.chamadas if c[0] == "download")
+        self.assertIn("Participacao no faturamento", baixar[3])
+        import openpyxl as _ox
+        ws = _ox.load_workbook(io.BytesIO(baixar[2]() if callable(baixar[2]) else baixar[2])).active
+        cab = [c.value for c in ws[1]]
+        self.assertEqual(ws.cell(row=2, column=cab.index(col_pct) + 1).number_format, '0.00"%"')
+        # periodo unico (ano/varios meses): sem as colunas do acumulado; loja sem aba e total divergente viram aviso
+        self.st.chamadas.clear()
+        tabela2 = bloco("ABPR + VD", self._dados(lojas, sem=(lojas[0],)), ["10/2026", "11/2026"], "Meses Selecionados",
+                        colunas_acumulado=["10/2026", "11/2026"], rotulo_acumulado="Meses Selecionados", total_da_visao=9999.0)
+        self.assertEqual(list(tabela2.columns), ["Loja", "Faturamento (Meses Selecionados)", "% do grupo (Meses Selecionados)"])
+        self.assertEqual(float(tabela2.loc[tabela2["Loja"] == lojas[0], "% do grupo (Meses Selecionados)"].iloc[0]), 0.0)
+        avisos = " ".join(c[1] for c in self.st.chamadas if c[0] == "caption")
+        self.assertIn("Sem aba na planilha", avisos); self.assertIn(lojas[0], avisos); self.assertIn("difere do faturamento da aba", avisos)
+        # visao sem lojas conhecidas ou sem periodo: nada desenhado
+        self.st.chamadas.clear()
+        self.assertIsNone(bloco("VISAO QUE NAO EXISTE", {}, ["11/2026"], "x")); self.assertIsNone(bloco("ABPR + VD", {}, [], "x"))
+        self.assertEqual(self.st.chamadas, [])
+
+    def test_a_visao_geral_chama_o_bloco_com_o_periodo_da_barra_lateral(self):
+        i = FONTE.index("_visao_part = visao_com_participacao(abas_para_carregar)")
+        trecho = FONTE[i:i + 1200]
+        self.assertIn("if _visao_part and cols_graficos:", trecho)
+        self.assertIn('list(VISOES_CONSOLIDADAS["DRE CONSOLIDADO"])', trecho, "mesma lista das 21 unidades que ja fica em cache")
+        self.assertIn("_visao_part, _dados_lojas_part, cols_graficos, label_periodo_graf,", trecho)
+        self.assertIn("colunas_acumulado=cols_kpi, rotulo_acumulado=label_periodo_kpi,", trecho)
+        self.assertLess(i, FONTE.index('with st.expander("🧪 Simulador executivo'), "fica antes do simulador, na Visao Geral")
+        self.assertLess(FONTE.index("with tab1:"), i); self.assertLess(i, FONTE.index("with tab2:"))
 
 
 if __name__ == "__main__":

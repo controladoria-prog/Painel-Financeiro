@@ -2866,6 +2866,163 @@ def _lojas_individuais_das_abas(abas):
 
 
 # ---------------------------------------------------------------------------
+# PARTICIPAÇÃO DAS LOJAS NO FATURAMENTO DO GRUPO (08/12/2026)
+# ---------------------------------------------------------------------------
+# Pedido: ver quantos % do faturamento do grupo cada loja representa -- só nas
+# visões LJ - G&A (as 13 lojas) e ABPR + VD (2 ABPR + 5 VD). O "grupo" é a
+# própria visão: a fatia é sobre a SOMA das lojas que a formam
+# (VISOES_CONSOLIDADAS), então as fatias fecham em 100%. O faturamento é a
+# linha 1 da DRE (Receita Operacional Bruta), a mesma base do bloco "Despesa
+# sobre o faturamento, por loja" do Painel Executivo.
+VISOES_COM_PARTICIPACAO_NO_FATURAMENTO = ("LJ - G&A", "ABPR + VD")
+LINHA_FATURAMENTO_DRE = "1 - Receita Operacional Bruta"
+# Fatia com duas casas no Excel: 7,69% e 7,72% não podem virar o mesmo 7,7%.
+FORMATO_EXCEL_PCT_2_CASAS = '0.00"%"'
+
+
+def visao_com_participacao(abas):
+    """O nome da visão quando a barra lateral está em UMA das visões que
+    mostram a participação das lojas; None em qualquer outro caso (outra
+    visão, uma loja, várias unidades somadas)."""
+    if not abas or len(abas) != 1:
+        return None
+    alvo = _normalizar_nome_aba(abas[0])
+    for nome in VISOES_COM_PARTICIPACAO_NO_FATURAMENTO:
+        if _normalizar_nome_aba(nome) == alvo:
+            return nome
+    return None
+
+
+def participacao_das_lojas(valores_por_loja):
+    """([{"loja", "valor", "pct"}], total) -- a fatia de cada loja no total do
+    grupo, da maior para a menor. Total zero devolve fatias zero (mês sem
+    lançamento não vira divisão por zero)."""
+    faturamentos = {str(loja): float(valor or 0.0) for loja, valor in (valores_por_loja or {}).items()}
+    total = sum(faturamentos.values())
+    linhas = [{"loja": loja, "valor": valor, "pct": (valor / total * 100.0) if total else 0.0}
+              for loja, valor in faturamentos.items()]
+    linhas.sort(key=lambda item: (-item["valor"], item["loja"]))
+    return linhas, total
+
+
+def bloco_participacao_no_faturamento(visao, dados_por_loja, colunas, rotulo, colunas_acumulado=None,
+                                      rotulo_acumulado="", total_da_visao=None):
+    """Desenha, na Visão Geral, a tabela "Participação das lojas no
+    faturamento" da `visao`. `dados_por_loja` é o de carregar_dados_por_loja;
+    `colunas`/`rotulo` são o período dos gráficos e `colunas_acumulado` o dos
+    KPIs (só vira coluna quando é diferente -- modo Mês Selecionado).
+    `total_da_visao` é o faturamento da própria aba da visão, para conferir
+    com a soma das lojas. Devolve a tabela exportada (None sem lojas)."""
+    import html as _html
+
+    lojas = list(VISOES_CONSOLIDADAS.get(visao, []))
+    if not lojas or not colunas:
+        return None
+
+    def _faturamento(loja, cols):
+        par = (dados_por_loja or {}).get(loja)
+        df_real = par[1] if par else None
+        if df_real is None or df_real.empty or not cols:
+            return 0.0
+        return float(get_valor_consolidado_multi(
+            [df_real], LINHA_FATURAMENTO_DRE, list(cols), exato_linha_sintetica=True) or 0.0)
+
+    linhas, total = participacao_das_lojas({loja: _faturamento(loja, colunas) for loja in lojas})
+    com_acumulado = bool(colunas_acumulado) and list(colunas_acumulado) != list(colunas)
+    acumulado, total_acumulado = {}, 0.0
+    if com_acumulado:
+        linhas_acumulado, total_acumulado = participacao_das_lojas(
+            {loja: _faturamento(loja, colunas_acumulado) for loja in lojas})
+        acumulado = {item["loja"]: item for item in linhas_acumulado}
+
+    def _pct(valor):
+        return f"{valor:.2f}%".replace(".", ",")
+
+    st.markdown(
+        f'<div class="section-title">🏬 Participação das lojas no faturamento — {_html.escape(str(visao))}</div>',
+        unsafe_allow_html=True)
+    st.caption(
+        f"Quanto do faturamento de {visao} vem de cada uma das {len(lojas)} lojas que formam o grupo "
+        f"(linha 1 da DRE, Receita Operacional Bruta). Período: {rotulo}"
+        + (f"; ao lado, {rotulo_acumulado}." if com_acumulado else ".")
+        + " Segue a barra lateral.")
+
+    estilo_th = (f'font-size:9.5px; font-weight:600; letter-spacing:0.6px; text-transform:uppercase; '
+                 f'color:{COLORS["text_muted"]}; padding:0 0 10px 14px; white-space:nowrap; text-align:right;')
+    estilo_td = (f'text-align:right; font-family:{FONTE_MONO}; font-size:12px; color:{COLORS["text"]}; '
+                 f'padding:9px 0 9px 14px; white-space:nowrap;')
+    maior = max((item["pct"] for item in linhas), default=0.0)
+    corpo = []
+    for posicao, item in enumerate(linhas, start=1):
+        largura = (item["pct"] / maior * 100.0) if maior > 0 else 0.0
+        barra = (f'<div style="background:{COLORS["border"]}; height:6px; border-radius:3px; min-width:120px;">'
+                 f'<div style="width:{max(largura, 0.0):.1f}%; height:6px; border-radius:3px; '
+                 f'background:{COLORS["primary"]};"></div></div>')
+        celulas = (
+            f'<td style="font-size:12.5px; color:{COLORS["text"]}; padding:9px 0; white-space:nowrap;">'
+            f'<span style="color:{COLORS["text_muted"]}; font-family:{FONTE_MONO}; font-size:11px; '
+            f'margin-right:8px;">{posicao:02d}</span>{_html.escape(item["loja"])}</td>'
+            f'<td style="{estilo_td}">{formata_brl(item["valor"])}</td>'
+            f'<td style="{estilo_td} font-weight:700; color:{COLORS["primary"]};">{_pct(item["pct"])}</td>'
+            f'<td style="padding:9px 0 9px 14px; width:22%;">{barra}</td>')
+        if com_acumulado:
+            item_acum = acumulado.get(item["loja"], {"valor": 0.0, "pct": 0.0})
+            celulas += (f'<td style="{estilo_td}">{formata_brl(item_acum["valor"])}</td>'
+                        f'<td style="{estilo_td} font-weight:700;">{_pct(item_acum["pct"])}</td>')
+        corpo.append(f'<tr style="border-top:1px solid {COLORS["border"]};">{celulas}</tr>')
+    total_html = (
+        f'<td style="font-size:12.5px; font-weight:700; color:{COLORS["text"]}; padding:11px 0; '
+        f'white-space:nowrap;">TOTAL — {_html.escape(str(visao))}</td>'
+        f'<td style="{estilo_td} font-weight:700;">{formata_brl(total)}</td>'
+        f'<td style="{estilo_td} font-weight:700;">{_pct(100.0 if total else 0.0)}</td><td></td>')
+    if com_acumulado:
+        total_html += (f'<td style="{estilo_td} font-weight:700;">{formata_brl(total_acumulado)}</td>'
+                       f'<td style="{estilo_td} font-weight:700;">{_pct(100.0 if total_acumulado else 0.0)}</td>')
+    corpo.append(f'<tr style="border-top:2px solid {COLORS["border"]};">{total_html}</tr>')
+    cabecalho = (
+        f'<th style="{estilo_th} text-align:left; padding-left:0;">Loja</th>'
+        f'<th style="{estilo_th}">Faturamento · {_html.escape(str(rotulo))}</th>'
+        f'<th style="{estilo_th}">% do grupo</th><th style="{estilo_th}"></th>')
+    if com_acumulado:
+        cabecalho += (f'<th style="{estilo_th}">Faturamento · {_html.escape(str(rotulo_acumulado))}</th>'
+                      f'<th style="{estilo_th}">% do grupo</th>')
+    st.markdown(
+        html_compacto(
+            f'<div style="overflow-x:auto; margin:0 4px 6px;">'
+            f'<table style="width:100%; border-collapse:collapse;">'
+            f'<thead><tr>{cabecalho}</tr></thead><tbody>{"".join(corpo)}</tbody></table></div>'),
+        unsafe_allow_html=True)
+
+    # A mesma tabela para o Excel, com a fatia em duas casas.
+    col_fat, col_pct = f"Faturamento ({rotulo})", f"% do grupo ({rotulo})"
+    registros = [{"Loja": item["loja"], col_fat: item["valor"], col_pct: item["pct"]} for item in linhas]
+    registros.append({"Loja": f"TOTAL — {visao}", col_fat: total, col_pct: 100.0 if total else 0.0})
+    formatos = {col_pct: FORMATO_EXCEL_PCT_2_CASAS}
+    if com_acumulado:
+        col_fat_ac, col_pct_ac = f"Faturamento ({rotulo_acumulado})", f"% do grupo ({rotulo_acumulado})"
+        for registro in registros[:-1]:
+            item_acum = acumulado.get(registro["Loja"], {"valor": 0.0, "pct": 0.0})
+            registro[col_fat_ac], registro[col_pct_ac] = item_acum["valor"], item_acum["pct"]
+        registros[-1][col_fat_ac], registros[-1][col_pct_ac] = total_acumulado, (100.0 if total_acumulado else 0.0)
+        formatos[col_pct_ac] = FORMATO_EXCEL_PCT_2_CASAS
+    tabela = pd.DataFrame(registros)
+    botao_excel(tabela, nome_arquivo=f"Participacao no faturamento {visao}", formatos_de_coluna=formatos)
+
+    avisos = []
+    sem_aba = [loja for loja in lojas if loja not in (dados_por_loja or {})]
+    if sem_aba:
+        avisos.append("Sem aba na planilha (entram com zero): " + ", ".join(sem_aba) + ".")
+    if total_da_visao is not None and abs(float(total_da_visao) - total) > 1.0:
+        avisos.append(
+            f"⚠️ A soma das lojas ({formata_brl(total)}) difere do faturamento da aba {visao} "
+            f"({formata_brl(float(total_da_visao))}) em {formata_brl(total - float(total_da_visao))} — "
+            "a participação é sobre a soma das lojas.")
+    if avisos:
+        st.caption(" ".join(avisos))
+    return tabela
+
+
+# ---------------------------------------------------------------------------
 # PAINEL EXECUTIVO DENTRO DA CONTROLADORIA (29/10/2026)
 # ---------------------------------------------------------------------------
 # A aba "Painel Executivo" desenha o foco despesas do Painel de TV dentro da
@@ -9750,11 +9907,14 @@ def preparar_tabela_para_excel(df, colunas_percentual=()):
     return tabela, formatos
 
 
-def tabela_para_excel_bytes(df, nome_aba="Tabela", colunas_percentual=(), recuos=None):
+def tabela_para_excel_bytes(df, nome_aba="Tabela", colunas_percentual=(), recuos=None, formatos_de_coluna=None):
     """O .xlsx em bytes, formatado como a tela. `recuos` (opcional) é uma
     lista com um nível de recuo por linha, para as filhas da tabela
-    hierárquica saírem deslocadas na primeira coluna."""
+    hierárquica saírem deslocadas na primeira coluna. `formatos_de_coluna`
+    (opcional, 08/12/2026) é {coluna: formato do Excel} para a coluna que
+    precisa de um formato diferente do deduzido (ex.: % com duas casas)."""
     tabela, formatos = preparar_tabela_para_excel(df, colunas_percentual)
+    formatos.update({str(c): f for c, f in (formatos_de_coluna or {}).items() if str(c) in tabela.columns})
     wb = Workbook()
     ws = wb.active
     ws.title = re.sub(r"[\\/*?:\[\]]", "-", str(nome_aba))[:31] or "Tabela"
@@ -9801,7 +9961,8 @@ def _nome_arquivo_excel(nome):
     return f"{base} - {datetime.now(FUSO_BR):%Y-%m-%d}.xlsx"
 
 
-def botao_excel(df, nome_arquivo="tabela", colunas_percentual=(), recuos=None, rotulo="📥 Baixar em Excel"):
+def botao_excel(df, nome_arquivo="tabela", colunas_percentual=(), recuos=None, rotulo="📥 Baixar em Excel",
+                formatos_de_coluna=None):
     """Botão de download do .xlsx, logo abaixo de uma tabela. A planilha é
     gerada só no clique (não pesa no carregamento da página); em versões do
     Streamlit que não aceitam função como dado, gera na hora. A chave é
@@ -9820,7 +9981,8 @@ def botao_excel(df, nome_arquivo="tabela", colunas_percentual=(), recuos=None, r
     nome_aba = str(nome_arquivo or "Tabela")[:31]
 
     def gerar():
-        return tabela_para_excel_bytes(df, nome_aba=nome_aba, colunas_percentual=colunas_percentual, recuos=recuos)
+        return tabela_para_excel_bytes(df, nome_aba=nome_aba, colunas_percentual=colunas_percentual, recuos=recuos,
+                                       formatos_de_coluna=formatos_de_coluna)
 
     try:
         st.download_button(rotulo, data=gerar, file_name=_nome_arquivo_excel(nome_arquivo), mime=MIME_XLSX,
@@ -21383,6 +21545,23 @@ with tab1:
                     + _linhas_html + "</div>"),
                 unsafe_allow_html=True,
             )
+
+        # Participação das lojas no faturamento (08/12/2026): só nas visões
+        # LJ - G&A e ABPR + VD. As 21 unidades já ficam em cache por causa das
+        # "lojas que explicam o gap"; a visão só escolhe quais entram na conta.
+        _visao_part = visao_com_participacao(abas_para_carregar)
+        if _visao_part and cols_graficos:
+            try:
+                _dados_lojas_part = carregar_dados_por_loja(
+                    path_orc, path_real, list(VISOES_CONSOLIDADAS["DRE CONSOLIDADO"]))
+            except Exception:                                        # noqa: BLE001 -- loja sem aba não derruba a Visão Geral
+                _dados_lojas_part = {}
+            bloco_participacao_no_faturamento(
+                _visao_part, _dados_lojas_part, cols_graficos, label_periodo_graf,
+                colunas_acumulado=cols_kpi, rotulo_acumulado=label_periodo_kpi,
+                total_da_visao=get_valor_consolidado_multi(
+                    list_df_real, LINHA_FATURAMENTO_DRE, cols_graficos, exato_linha_sintetica=True))
+            st.markdown("<br>", unsafe_allow_html=True)
 
         # =================================================================
         # Simulador executivo -- "e se..." (03-04/09/2026)
