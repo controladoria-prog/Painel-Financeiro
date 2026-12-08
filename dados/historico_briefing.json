@@ -950,5 +950,175 @@
    "Despesas Estruturais",
    "Serviços de Terceiros"
   ]
+ },
+ {
+  "data": "2026-11-23",
+  "mes_col": "11/2026",
+  "mes": "NOVEMBRO",
+  "dia": 21,
+  "rec_mes": 9293792.96,
+  "ritmo_pct": 93.78909826471842,
+  "chance": 0.01,
+  "rec_ytd": 111246697.93,
+  "ebitda_ytd": 28114287.969999995,
+  "margem_proj": null,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Despesas Estruturais",
+   "Serviços de Terceiros"
+  ]
+ },
+ {
+  "data": "2026-11-24",
+  "mes_col": "11/2026",
+  "mes": "NOVEMBRO",
+  "dia": 22,
+  "rec_mes": 9397129.83,
+  "ritmo_pct": 90.52138871480597,
+  "chance": 0.01,
+  "rec_ytd": 111350034.8,
+  "ebitda_ytd": 28130169.93,
+  "margem_proj": null,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Despesas Estruturais",
+   "Serviços de Terceiros"
+  ]
+ },
+ {
+  "data": "2026-11-25",
+  "mes_col": "11/2026",
+  "mes": "NOVEMBRO",
+  "dia": 23,
+  "rec_mes": 9805665.72,
+  "ritmo_pct": 90.34994854217419,
+  "chance": 0.01,
+  "rec_ytd": 111749869.77,
+  "ebitda_ytd": 28216026.349999998,
+  "margem_proj": null,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Despesas Estruturais",
+   "Serviços de Terceiros"
+  ]
+ },
+ {
+  "data": "2026-11-26",
+  "mes_col": "11/2026",
+  "mes": "NOVEMBRO",
+  "dia": 24,
+  "rec_mes": 10162054.95,
+  "ritmo_pct": 89.73233292173431,
+  "chance": 0.01,
+  "rec_ytd": 112106259.0,
+  "ebitda_ytd": 28246456.999999993,
+  "margem_proj": null,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Despesas Estruturais",
+   "Serviços de Terceiros"
+  ]
+ },
+ {
+  "data": "2026-11-27",
+  "mes_col": "11/2026",
+  "mes": "NOVEMBRO",
+  "dia": 25,
+  "rec_mes": 10597531.860000001,
+  "ritmo_pct": 89.83454736483178,
+  "chance": 0.01,
+  "rec_ytd": 112541735.91,
+  "ebitda_ytd": 28327525.4,
+  "margem_proj": null,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Despesas Estruturais",
+   "Serviços de Terceiros"
+  ]
+ },
+ {
+  "data": "2026-12-01",
+  "mes_col": "11/2026",
+  "mes": "NOVEMBRO",
+  "dia": 29,
+  "rec_mes": 12564554.2,
+  "ritmo_pct": 91.81798293559882,
+  "chance": 0.01,
+  "rec_ytd": 114508758.25,
+  "ebitda_ytd": 29499802.57,
+  "margem_proj": 24.83647396301439,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-02",
+  "mes_col": "11/2026",
+  "mes": "NOVEMBRO",
+  "dia": 30,
+  "rec_mes": 12901170.120000001,
+  "ritmo_pct": 91.13527513745801,
+  "chance": 0.01,
+  "rec_ytd": 114845374.17,
+  "ebitda_ytd": 29428331.75,
+  "margem_proj": 24.701406089970078,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-03",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 1,
+  "rec_mes": 396398.5,
+  "ritmo_pct": 84.97025125197109,
+  "chance": 0.024092472565164835,
+  "rec_ytd": 115888897.2,
+  "ebitda_ytd": 29940288.7,
+  "margem_proj": 24.92353200568099,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-04",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 2,
+  "rec_mes": 833478.3699999999,
+  "ritmo_pct": 89.33039165383234,
+  "chance": 0.023929276907674768,
+  "rec_ytd": 116325977.07000001,
+  "ebitda_ytd": 29920359.189999998,
+  "margem_proj": 24.812189300007205,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-08",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 6,
+  "rec_mes": 2151367.02,
+  "ritmo_pct": 76.85960644175172,
+  "chance": 0.01,
+  "rec_ytd": 117643865.72,
+  "ebitda_ytd": 30549633.4,
+  "margem_proj": 25.07042364215494,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
  }
 ]

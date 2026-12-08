@@ -574,5 +574,95 @@
    "52% do desembolso do mês em 3 dias",
    "LOJA sem recurso próprio em 20/11"
   ]
+ },
+ {
+  "data": "2026-11-23",
+  "saldo": 6149242.08,
+  "titulos": [
+   "R$ 235.563,44 vencidos e ainda não pagos",
+   "47% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 23/11"
+  ]
+ },
+ {
+  "data": "2026-11-24",
+  "saldo": 5890102.57,
+  "titulos": [
+   "R$ 1.548.282,45 vencidos e ainda não pagos",
+   "47% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 01/12"
+  ]
+ },
+ {
+  "data": "2026-11-25",
+  "saldo": 6055768.3,
+  "titulos": [
+   "48% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 01/12"
+  ]
+ },
+ {
+  "data": "2026-11-26",
+  "saldo": 6443896.830000001,
+  "titulos": [
+   "R$ 111.365,66 vencidos e ainda não pagos",
+   "48% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 01/12"
+  ]
+ },
+ {
+  "data": "2026-11-27",
+  "saldo": 6647587.300000001,
+  "titulos": [
+   "R$ 133.654,52 vencidos e ainda não pagos",
+   "48% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 01/12"
+  ]
+ },
+ {
+  "data": "2026-12-01",
+  "saldo": 7262003.9399999995,
+  "titulos": [
+   "R$ 1.035.231,73 vencidos e ainda não pagos",
+   "Reserva do mês em -27% (meta: 30%)",
+   "41% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 03/12"
+  ]
+ },
+ {
+  "data": "2026-12-02",
+  "saldo": 6430477.039999999,
+  "titulos": [
+   "R$ 86.145,10 vencidos e ainda não pagos",
+   "40% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 05/12"
+  ]
+ },
+ {
+  "data": "2026-12-03",
+  "saldo": 5919310.76,
+  "titulos": [
+   "R$ 127.559,44 vencidos e ainda não pagos",
+   "40% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 05/12"
+  ]
+ },
+ {
+  "data": "2026-12-04",
+  "saldo": 3986631.76,
+  "titulos": [
+   "R$ 482.669,32 vencidos e ainda não pagos",
+   "40% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 06/12"
+  ]
+ },
+ {
+  "data": "2026-12-08",
+  "saldo": 6766546.079999999,
+  "titulos": [
+   "R$ 2.900.233,25 vencidos e ainda não pagos",
+   "40% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 19/12"
+  ]
  }
 ]
