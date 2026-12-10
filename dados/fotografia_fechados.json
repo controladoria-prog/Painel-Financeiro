@@ -1,5 +1,5 @@
 {
- "data": "2026-12-08",
+ "data": "2026-12-10",
  "meses": {
   "01/2026": {
    "3 - Receita Operacional Liquida": 7498373.2,
@@ -395,7 +395,7 @@
    "3 - Receita Operacional Liquida": 13548294.650000002,
    "2 - Deduções da Receita Operacional Bruta": 0.0,
    "4 - Custo das Vendas": -5591761.449999999,
-   "11 - EBITDA": 5415147.44,
+   "11 - EBITDA": 5394945.120000001,
    "6.1 - Comissões sobre Vendas": 0.0,
    "6.2 - Taxa com Cartão de Crédito / Débito": -99749.81,
    "6.3 - POS Cartões": -82613.72,
@@ -411,22 +411,22 @@
    "6.13 - Amostras": 0.0,
    "6.14 - Flaconetes": -66788.59999999999,
    "6.15 - Displays": 0.0,
-   "6.16 - Vitrines": -26142.85,
+   "6.16 - Vitrines": -26378.569999999996,
    "6.17 - Precificadores": -4518.38,
    "6.18 - Aplicadores Descartáveis": -7477.460000000003,
    "6.19 - Perdas de Estoque": 0.0,
    "6.20 - Mercadorias para Demonstração": 0.0,
    "6.21 - Fidelidade Marketplace (Meu Clube Multi)": -13875.37,
-   "6.22 - Taxa de Remuneração de Esforços de Tech (RET)": -127546.62,
+   "6.22 - Taxa de Remuneração de Esforços de Tech (RET)": -128050.40000000001,
    "6.23 - Infra Estrutura Tecnológica (VSAT)": 0.0,
-   "6.24 - Esforços de Marketing": -353413.65,
+   "6.24 - Esforços de Marketing": -354377.79000000004,
    "6.25 - PDD": 0.0,
    "8.1 - Despesas Estruturais": -94786.06,
    "8.2 - Despesas com Comunicação": -19147.62,
-   "8.3 - Pessoal": -509855.07999999996,
+   "8.3 - Pessoal": -526608.3200000001,
    "8.4 - Taxa de Ocupação": -104602.85,
    "8.5 - Despesas com Veículos": -4632.849999999999,
-   "8.6 - Despesas Administrativas": -76764.29,
+   "8.6 - Despesas Administrativas": -78509.72999999998,
    "8.7 - Despesas Gerais": -34766.06,
    "8.8 - Serviços de Terceiros": -458858.5
   }
