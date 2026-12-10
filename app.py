@@ -3896,6 +3896,16 @@ def _linhas_folha_do_conjunto(linhas):
 # Cada processo pendente aponta a linha da DRE que ele lança e o efeito da
 # falta: "receita_liquida" derruba receita líquida E EBITDA na mesma medida
 # (dedução por lançar); "ebitda" derruba só o EBITDA (despesa por lançar).
+#
+# RÉGUA ÚNICA DOS PERCENTUAIS (10/12/2026). Todo "% da receita" do painel --
+# margem EBITDA, peso de custo e de despesa, análise vertical, ponto de
+# equilíbrio -- divide pela RECEITA BRUTA (linha 1 da DRE), no realizado e no
+# orçado. Antes a Visão Geral, a TV e os departamentos dividiam pela líquida,
+# e o Painel Executivo pela bruta: o mesmo custo aparecia com dois pesos e a
+# diferença virava pergunta em reunião. A receita líquida continua aparecendo
+# como VALOR (cartão, gráfico, atingimento do orçado); só deixou de ser
+# denominador. O que falta lançar no fechamento (ICMS, folha) derruba o
+# EBITDA, mas não mexe na receita bruta: o ICMS é dedução, vem depois dela.
 IMPACTO_FECHAMENTO_EBITDA = {
     "ICMS": ("2 - Deduções da Receita Operacional Bruta", "receita_liquida"),
     "FOPAG": ("8.3 - Pessoal", "ebitda"),
@@ -3970,15 +3980,16 @@ def fatos_do_ritmo(list_df_real, list_df_orc, cols_kpi, meses_cols, m_map, hoje_
     }
 
 
-def projetar_margem_fechamento(rec_liq, ebitda, delta_rec, delta_ebitda):
-    """Margem (%) de fechamento depois de descontar o que ainda falta lançar.
-    None quando não há nada pendente ou a receita projetada não presta."""
+def projetar_margem_fechamento(rec_bruta, ebitda, delta_ebitda):
+    """Margem (%) de fechamento, sobre a RECEITA BRUTA, depois de descontar o
+    que ainda falta lançar. O pendente derruba o EBITDA; a receita bruta não
+    muda (o ICMS por lançar é dedução, entra depois dela). None quando não há
+    nada pendente ou não há receita."""
     if not delta_ebitda or delta_ebitda <= 0:
         return None
-    rec_proj = rec_liq - (delta_rec or 0.0)
-    if rec_proj <= 0:
+    if not rec_bruta or rec_bruta <= 0:
         return None
-    return (ebitda - delta_ebitda) / rec_proj * 100
+    return (ebitda - delta_ebitda) / rec_bruta * 100
 
 
 def montar_fatos_executivos(valor, linhas_dre, cols_kpi, col_mes_corrente, nome_mes_corrente,
@@ -4002,6 +4013,7 @@ def montar_fatos_executivos(valor, linhas_dre, cols_kpi, col_mes_corrente, nome_
       da folga, a linha sai do pódio de folgas e vira frase própria.
     """
     receita, ebitda = "3 - Receita Operacional Liquida", "11 - EBITDA"
+    bruta = "1 - Receita Operacional Bruta"          # base da margem (régua única dos percentuais)
     cols_fech = [c for c in cols_kpi if c != col_mes_corrente]
     tem_corrente = col_mes_corrente in cols_kpi and bool(cols_fech)
     base = cols_fech if tem_corrente else list(cols_kpi)
@@ -4009,9 +4021,11 @@ def montar_fatos_executivos(valor, linhas_dre, cols_kpi, col_mes_corrente, nome_
          "mes_corrente": None, "lojas_gap": lojas_gap, "ano_anterior": None}
     f["rec_real"], f["rec_orc"] = valor("real", receita, cols_kpi), valor("orc", receita, cols_kpi)
     f["ebitda_real"], f["ebitda_orc"] = valor("real", ebitda, cols_kpi), valor("orc", ebitda, cols_kpi)
+    f["rec_bruta_real"], f["rec_bruta_orc"] = valor("real", bruta, cols_kpi), valor("orc", bruta, cols_kpi)
     f["fechado"] = {
         "rec_real": valor("real", receita, base), "rec_orc": valor("orc", receita, base),
         "ebitda_real": valor("real", ebitda, base), "ebitda_orc": valor("orc", ebitda, base),
+        "rec_bruta_real": valor("real", bruta, base), "rec_bruta_orc": valor("orc", bruta, base),
     }
     # Ano contra ano: só quando a planilha traz o mesmo período do ano anterior
     # (a partir de 2027, com 2026 na mesma planilha). Sem coluna, sem frase.
@@ -4120,7 +4134,11 @@ def montar_narrativa_executiva(fatos):
     # EBITDA: de onde vem o gap (receita ou custo), margem e projeção.
     eb_real = fech.get("ebitda_real", f.get("ebitda_real"))
     eb_orc = fech.get("ebitda_orc", f.get("ebitda_orc"))
-    rec_b, rec_ob = fech.get("rec_real", rec_real), fech.get("rec_orc", rec_orc)
+    # Margem e "efeito da receita" sobre a RECEITA BRUTA, a régua do painel.
+    # Fatos sem a bruta (montados à mão, de antes de 10/12/2026) ficam sem a
+    # frase da margem: melhor calar do que dividir pela base errada.
+    rec_b = fech.get("rec_bruta_real", f.get("rec_bruta_real"))
+    rec_ob = fech.get("rec_bruta_orc", f.get("rec_bruta_orc"))
     if eb_real is not None:
         prefixo = f"Até {str(mc['mes']).lower()} excluído, " if mc else ""
         texto = f"{prefixo}o EBITDA soma <b>{formata_valor_curto(eb_real)}</b>"
@@ -4146,7 +4164,7 @@ def montar_narrativa_executiva(fatos):
                     texto += ": " + "; ".join(pedacos)
         texto += "."
         if rec_b:
-            texto += f" Margem de <b>{_pct_br(eb_real / rec_b * 100)}%</b>"
+            texto += f" Margem de <b>{_pct_br(eb_real / rec_b * 100)}%</b> sobre a receita bruta"
             if f.get("margem_proj") is not None:
                 texto += (f", que tende a fechar em <b>{_pct_br(f['margem_proj'])}%</b> no período "
                           "quando os lançamentos pendentes do fechamento entrarem")
@@ -4230,8 +4248,8 @@ def narrativa_em_texto(itens):
 def simular_ebitda(base, ajustes, meta_ebitda=None):
     """EBITDA e margem do período depois de mexer nos controles do simulador.
 
-    `base` traz MAGNITUDES do realizado (rec_liq, cmv, desp_var, pessoal,
-    marketing, ocupacao) e o ebitda como está na DRE; `ajustes` traz
+    `base` traz MAGNITUDES do realizado (rec_liq, rec_bruta, cmv, desp_var,
+    pessoal, marketing, ocupacao) e o ebitda como está na DRE; `ajustes` traz
     percentuais (rec, cmv, pessoal, marketing, ocupacao). Regras do modelo,
     as mesmas escritas na tela: CMV e despesas variáveis acompanham a receita
     (e o CMV ainda aceita um ajuste próprio -- negociação com fornecedor);
@@ -4247,7 +4265,7 @@ def simular_ebitda(base, ajustes, meta_ebitda=None):
     venda?".
     """
     b = {k: abs(float(base.get(k, 0) or 0))
-         for k in ("rec_liq", "cmv", "desp_var", "pessoal", "marketing", "ocupacao")}
+         for k in ("rec_liq", "rec_bruta", "cmv", "desp_var", "pessoal", "marketing", "ocupacao")}
     ebitda = float(base.get("ebitda", 0) or 0)
     a = {k: float(ajustes.get(k, 0) or 0) / 100
          for k in ("rec", "cmv", "pessoal", "marketing", "ocupacao")}
@@ -4262,13 +4280,18 @@ def simular_ebitda(base, ajustes, meta_ebitda=None):
     }
     ebitda_sim = ebitda + sum(partes.values())
     rec_sim = b["rec_liq"] + partes["receita"]
-    margem_sim = (ebitda_sim / rec_sim * 100) if rec_sim else None
-    saida = {"ebitda": ebitda_sim, "receita": rec_sim, "margem": margem_sim,
+    # Margem sobre a RECEITA BRUTA, a régua do painel. A bruta anda com o
+    # mesmo controle da receita: venda maior é bruta e líquida maiores.
+    bruta_sim = b["rec_bruta"] * (1 + a["rec"])
+    margem_sim = (ebitda_sim / bruta_sim * 100) if bruta_sim else None
+    saida = {"ebitda": ebitda_sim, "receita": rec_sim, "receita_bruta": bruta_sim, "margem": margem_sim,
              "delta_ebitda": ebitda_sim - ebitda, "partes": partes,
              "receita_para_meta_pct": None}
     if meta_ebitda is not None and b["rec_liq"] > 0:
         # Margem de contribuição por real de receita: o que sobra depois do
-        # CMV e das variáveis que andam junto com a venda.
+        # CMV e das variáveis que andam junto com a venda. Aqui a conta fica
+        # na líquida de propósito: o resultado é "quanto a venda precisa
+        # CRESCER, em %", e esse crescimento é o mesmo na bruta e na líquida.
         mc = 1.0 - (b["cmv"] * (1 + a["cmv"]) + variaveis_puras) / b["rec_liq"]
         falta = float(meta_ebitda) - ebitda_sim
         if falta <= 0:
@@ -4551,9 +4574,9 @@ def custo_do_escritorio_sobre_receita(df_esc_real, df_esc_orc, dfs_grupo_real, d
     usuário pediu assim de propósito ("o total da aba em si", 01/10/2026),
     e não um grupo escolhido. Sem a 17, usa a 15; sem as duas, a 11.
 
-    RECEITA DO GRUPO = "3 - Receita Operacional Liquida" do DRE CONSOLIDADO
-    (as 21 unidades), a mesma régua da margem EBITDA % do painel; a bruta vai
-    junto para quem pensa em faturamento.
+    RECEITA DO GRUPO = "1 - Receita Operacional Bruta" do DRE CONSOLIDADO
+    (as 21 unidades), a mesma régua da margem EBITDA % e de todo "% da
+    receita" do painel (10/12/2026); a líquida vai junto, só como valor.
 
     Devolve um dicionário com os totais do período, a abertura mês a mês e
     "onde está o custo": os subgrupos do 8 (8.1, 8.2, ...) e o que sobra
@@ -4571,12 +4594,11 @@ def custo_do_escritorio_sobre_receita(df_esc_real, df_esc_orc, dfs_grupo_real, d
         grupo_8 = abs(_valor_por_numero_de_linha(df_esc_real, GRUPO_DESPESAS_OPERACIONAIS, cols))
         rec_liq = abs(sum(_valor_por_numero_de_linha(d, "3", cols) for d in (dfs_grupo_real or [])))
         rec_bru = abs(sum(_valor_por_numero_de_linha(d, "1", cols) for d in (dfs_grupo_real or [])))
-        rec_liq_orc = abs(sum(_valor_por_numero_de_linha(d, "3", cols) for d in (dfs_grupo_orc or [])))
+        rec_bru_orc = abs(sum(_valor_por_numero_de_linha(d, "1", cols) for d in (dfs_grupo_orc or [])))
         return {
             "custo": custo, "custo_orc": custo_orc, "grupo_8": grupo_8, "fora_do_8": custo - grupo_8,
-            "receita_liquida": rec_liq, "receita_bruta": rec_bru, "receita_liquida_orc": rec_liq_orc,
-            "pct_liquida": pct(custo, rec_liq), "pct_bruta": pct(custo, rec_bru),
-            "pct_orc": pct(custo_orc, rec_liq_orc),
+            "receita_liquida": rec_liq, "receita_bruta": rec_bru, "receita_bruta_orc": rec_bru_orc,
+            "pct_bruta": pct(custo, rec_bru), "pct_orc": pct(custo_orc, rec_bru_orc),
         }
 
     total = bloco(list(colunas))
@@ -4602,7 +4624,7 @@ def custo_do_escritorio_sobre_receita(df_esc_real, df_esc_orc, dfs_grupo_real, d
             subgrupos.append({
                 "linha": nome.strip(), "numero": numero, "valor": valor, "orcado": valor_orc,
                 "pct_do_escritorio": pct(valor, total["custo"]),
-                "pct_da_receita": pct(valor, total["receita_liquida"]),
+                "pct_da_receita": pct(valor, total["receita_bruta"]),
             })
         subgrupos.sort(key=lambda s: -s["valor"])
         # O que sobra fora do 8 fecha a conta com o total da aba: financeiro,
@@ -4612,7 +4634,7 @@ def custo_do_escritorio_sobre_receita(df_esc_real, df_esc_orc, dfs_grupo_real, d
                 "linha": "Fora do grupo 8 (financeiro, depreciação, impostos, outros)", "numero": "",
                 "valor": total["fora_do_8"], "orcado": None,
                 "pct_do_escritorio": pct(total["fora_do_8"], total["custo"]),
-                "pct_da_receita": pct(total["fora_do_8"], total["receita_liquida"]),
+                "pct_da_receita": pct(total["fora_do_8"], total["receita_bruta"]),
             })
     return {"total": total, "por_mes": por_mes, "subgrupos": subgrupos}
 
@@ -5066,7 +5088,7 @@ def opcoes_conta_por_loja(linhas_dre):
 
 
 def _corpo_despesas_tv(list_df_real, list_df_orc, df_ref, cols_periodo, m_map,
-                       meses_ativos, por_mes, rec_liq, path_orc=None,
+                       meses_ativos, por_mes, rec_bruta, path_orc=None,
                        path_real=None, abas_visao=None, embutido=False):
     """A ramificação de despesas: KPIs, gráficos e o aluguel loja a loja.
 
@@ -5076,6 +5098,9 @@ def _corpo_despesas_tv(list_df_real, list_df_orc, df_ref, cols_periodo, m_map,
 
     `embutido` (29/10/2026): desenhado dentro da aba Painel Executivo da
     Controladoria. Aí não há para onde "voltar" -- o botão some.
+
+    `rec_bruta` é a receita BRUTA do período: todo "% da receita" daqui é
+    sobre ela (régua única dos percentuais, 10/12/2026).
     """
     if not embutido:
         st.markdown(
@@ -5136,7 +5161,7 @@ def _corpo_despesas_tv(list_df_real, list_df_orc, df_ref, cols_periodo, m_map,
         render_kpi_row([
             dict(label="SAÍDAS OPERACIONAIS + VARIÁVEIS", value=formata_m(total_real),
                  value_color=COLORS["text"],
-                 subtext=f"{(total_real / rec_liq * 100) if rec_liq else 0:.1f}% da receita líquida",
+                 subtext=f"{(total_real / rec_bruta * 100) if rec_bruta else 0:.1f}% da receita bruta",
                  icon="💸"),
             dict(label="DESVIO CONTRA O ORÇADO", value=formata_m(desvio_total),
                  value_color=cor_variacao(desvio_total),
@@ -5234,7 +5259,7 @@ def _corpo_despesas_tv(list_df_real, list_df_orc, df_ref, cols_periodo, m_map,
         var_mes = [_real("6 - Despesas Variáveis", [c]) for c in cols_mes]
         op_mes = [_real("8 - Despesas Operacionais", [c]) for c in cols_mes]
         rec_mes = [abs(get_valor_consolidado_multi(
-            list_df_real, "3 - Receita Operacional Liquida", [c])) for c in cols_mes]
+            list_df_real, "1 - Receita Operacional Bruta", [c])) for c in cols_mes]
         pct_mes = [((v + o) / r * 100) if r else 0
                    for v, o, r in zip(var_mes, op_mes, rec_mes)]
         fig = go.Figure()
@@ -5261,10 +5286,10 @@ def _corpo_despesas_tv(list_df_real, list_df_orc, df_ref, cols_periodo, m_map,
             showlegend=False, hoverinfo="skip", cliponaxis=False,
         ))
         fig.add_trace(go.Scatter(
-            name="% da receita", x=rot_mes, y=pct_mes, yaxis="y2",
+            name="% da receita bruta", x=rot_mes, y=pct_mes, yaxis="y2",
             mode="lines+markers", line=dict(color=COLORS["primary"], width=2.4),
             marker=dict(size=7, line=dict(color=COLORS["surface"], width=1.5)),
-            hovertemplate="%{y:.1f}% da receita<extra></extra>",
+            hovertemplate="%{y:.1f}% da receita bruta<extra></extra>",
         ))
         estilo_grafico(
             fig, height=352, margin=dict(l=8, r=8, t=22, b=44),
@@ -5326,7 +5351,7 @@ def _corpo_despesas_tv(list_df_real, list_df_orc, df_ref, cols_periodo, m_map,
                     f'style="width:{s["valor"] / maior_sub * 100:.0f}%;'
                     f'background:{s["cor"]};"></div></div>'
                     f'<div class="tv-rank-pct-rec">'
-                    f'{(s["valor"] / rec_liq * 100) if rec_liq else 0:.1f}% rec.</div>'
+                    f'{(s["valor"] / rec_bruta * 100) if rec_bruta else 0:.1f}% rec.</div>'
                     # Valor e desvio em COLUNAS separadas: no mesmo campo eles
                     # quebravam em duas linhas ("R$ 8,1M · R$ 177 mil" não
                     # cabia), e cada item do ranque ficava com o dobro da
@@ -6430,12 +6455,15 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
 
     # ---------------- Cálculo dos indicadores ----------------
     rec_bruta_real = get_valor_consolidado_multi(list_df_real_tv, "1 - Receita Operacional Bruta", cols_ytd)
+    rec_bruta_orc = get_valor_consolidado_multi(list_df_orc_tv, "1 - Receita Operacional Bruta", cols_ytd)
     rec_liq_real = get_valor_consolidado_multi(list_df_real_tv, "3 - Receita Operacional Liquida", cols_ytd)
     rec_liq_orc = get_valor_consolidado_multi(list_df_orc_tv, "3 - Receita Operacional Liquida", cols_ytd)
     ebitda_real = get_valor_consolidado_multi(list_df_real_tv, "11 - EBITDA", cols_ytd)
     ebitda_orc = get_valor_consolidado_multi(list_df_orc_tv, "11 - EBITDA", cols_ytd)
-    margem_ebitda = (ebitda_real / rec_liq_real * 100) if rec_liq_real else 0
-    margem_ebitda_orc = (ebitda_orc / rec_liq_orc * 100) if rec_liq_orc else 0
+    # Margem e "% da receita" sobre a RECEITA BRUTA (régua única, 10/12/2026).
+    # A líquida segue na tela como valor e no atingimento do orçado.
+    margem_ebitda = (ebitda_real / rec_bruta_real * 100) if rec_bruta_real else 0
+    margem_ebitda_orc = (ebitda_orc / rec_bruta_orc * 100) if rec_bruta_orc else 0
     desvio_ebitda = ebitda_real - ebitda_orc
     pct_desvio_ebitda = (desvio_ebitda / abs(ebitda_orc) * 100) if ebitda_orc else 0
     pct_atingimento_rec = (rec_liq_real / rec_liq_orc * 100) if rec_liq_orc else 0
@@ -6531,7 +6559,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
     _abrir_por_mes_tv_kpi = tipo_visao_tv == "Mês a mês"
     seta_rec = "▲" if rec_liq_real >= rec_liq_orc else "▼"
     seta_eb = "▲" if ebitda_real >= ebitda_orc else "▼"
-    pct_custos_sobre_receita = (total_custos_desp_tv / rec_liq_real * 100) if rec_liq_real else 0
+    pct_custos_sobre_receita = (total_custos_desp_tv / rec_bruta_real * 100) if rec_bruta_real else 0
 
     # ---------------- Corpo da tela ----------------
     # A RAMIFICAÇÃO das despesas reaproveita tudo o que vem antes (login,
@@ -6542,7 +6570,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
     if foco == "despesas":
         _corpo_despesas_tv(
             list_df_real_tv, list_df_orc_tv, df_ref_tv, cols_ytd, m_map_tv,
-            meses_ativos_tv, _abrir_por_mes_tv_kpi, rec_liq_real,
+            meses_ativos_tv, _abrir_por_mes_tv_kpi, rec_bruta_real,
             path_orc=path_orc, path_real=path_real, abas_visao=abas_visao_tv,
             embutido=embutido,
         )
@@ -6555,10 +6583,10 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                       f"{seta_rec} {pct_atingimento_rec:.0f}% do orçado ({formata_m(rec_liq_orc)})", COLORS["primary"], "")
             + _tv_kpi(cor_variacao(ebitda_real - ebitda_orc), "EBITDA (YTD)", formata_m(ebitda_real),
                       f"{seta_eb} {pct_atingimento_eb:.0f}% do orçado ({formata_m(ebitda_orc)})", COLORS["positive"], "")
-            + _tv_kpi(cor_variacao(margem_ebitda - margem_ebitda_orc), "Margem EBITDA", f"{margem_ebitda:.1f}%",
+            + _tv_kpi(cor_variacao(margem_ebitda - margem_ebitda_orc), "Margem EBITDA · s/ rec. bruta", f"{margem_ebitda:.1f}%",
                       f"Orçado: {margem_ebitda_orc:.1f}% · Desvio: {formata_brl(desvio_ebitda)}", COLORS["secondary"], "")
-            + _tv_kpi(cor_variacao(-(pct_custos_sobre_receita)), "Custos + Despesas / Receita", f"{pct_custos_sobre_receita:.1f}%",
-                      f"{formata_m(total_custos_desp_tv)} sobre {formata_m(rec_liq_real)}", COLORS["warning"], "")
+            + _tv_kpi(cor_variacao(-(pct_custos_sobre_receita)), "Custos + Despesas / Rec. Bruta", f"{pct_custos_sobre_receita:.1f}%",
+                      f"{formata_m(total_custos_desp_tv)} sobre {formata_m(rec_bruta_real)}", COLORS["warning"], "")
             + "</div>",
             unsafe_allow_html=True,
         )
@@ -6859,7 +6887,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
               estilo_grafico(fig_tv_donut, height=200, margin=dict(l=10, r=10, t=10, b=10))
               st.plotly_chart(fig_tv_donut, width="stretch", config=CONFIG_PLOTLY_TRAVADO)
 
-            # Detalhamento: cada categoria com % da receita líquida e desvio vs. orçado
+            # Detalhamento: cada categoria com % da receita bruta e desvio vs. orçado
             # (é o "mais detalhe de custos" pedido -- não só o donut).
             categorias_custo = [
                 ("CMV", cmv_tv, cmv_tv_o, COLORS["primary"], "4 - "),
@@ -6885,7 +6913,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                 _maior_cat = max((abs(v) for _n, v, _o, _c, _l in categorias_custo),
                                  default=0) or 1.0
                 for nome_cat, v_real, v_orc, cor_cat, linha_dre_cat in categorias_custo:
-                    pct_da_receita = (v_real / rec_liq_real * 100) if rec_liq_real else 0
+                    pct_da_receita = (v_real / rec_bruta_real * 100) if rec_bruta_real else 0
                     desvio_cat = v_orc - v_real  # custo menor que orçado = positivo (bom)
                     cor_desvio = cor_variacao(desvio_cat)
                     _larg_cat = abs(v_real) / _maior_cat * 100
@@ -6924,11 +6952,11 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                                                         exato_linha_sintetica=_ex)
                             for c in _cols_mes]
 
-                _rec_liq_s = _serie("3 - Receita Operacional Liquida")
-                _rec_liq_t = sum(_rec_liq_s)
-                # Receita BRUTA mês a mês: faltava, e é o primeiro número que se
-                # olha. Sem ela o cartão começava pela líquida sem dizer que era.
+                # Receita BRUTA mês a mês: é o primeiro número que se olha e a
+                # base de todo "% rec." desta tela (régua única, 10/12/2026). Até
+                # então o cartão mostrava a bruta e dividia pela líquida.
                 _rec_bru_s = _serie("1 - Receita Operacional Bruta")
+                _rec_bru_t = sum(_rec_bru_s)
 
                 _cmv_s = [valor_da_linha_tv(list_df_real_tv, "4 - ", [c]) for c in _cols_mes]
                 _var_s = [valor_da_linha_tv(list_df_real_tv, "6 - Despesas Variáveis", [c])
@@ -6938,7 +6966,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                 _dep_s = [valor_da_linha_tv(list_df_real_tv, "13 - Depreciação e Amortização", [c])
                           for c in _cols_mes]
 
-                def _cartao_mes(rotulo, rec_bru, rec_liq, cmv, var, op, dep,
+                def _cartao_mes(rotulo, rec_bru, cmv, var, op, dep,
                                 destaque=False):
                     """Um cartão = o destrinchamento de CUSTOS E SAÍDAS daquele mês.
 
@@ -6965,7 +6993,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                                          ("Operacionais", op, COLORS["warning"]),
                                          ("Deprec./Amort.", dep, COLORS["accent"])):
                         _pct_custo = (_v / total * 100) if total else 0
-                        _pct_rec = (_v / rec_liq * 100) if rec_liq else 0
+                        _pct_rec = (_v / rec_bru * 100) if rec_bru else 0
                         linhas += (
                             '<div class="parc">'
                             f'<span class="pt" style="background:{_c};"></span>'
@@ -6974,7 +7002,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                             f'<span class="pc">{_pct_custo:.0f}%</span>'
                             f'<span class="pr">{_pct_rec:.1f}% rec.</span></div>'
                         )
-                    _pct_total_rec = (total / rec_liq * 100) if rec_liq else 0
+                    _pct_total_rec = (total / rec_bru * 100) if rec_bru else 0
                     return (
                         '<div class="tv-mescard" style="--mes-cor:'
                         + (COLORS["primary"] if destaque else COLORS["border"]) + ";"
@@ -6999,12 +7027,12 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                 _partes_mes = ['<div class="tv-mescards">']
                 for _i, _m in enumerate(meses_ativos_tv):
                     _partes_mes.append(_cartao_mes(
-                        _m.capitalize(), _rec_bru_s[_i], _rec_liq_s[_i], _cmv_s[_i],
+                        _m.capitalize(), _rec_bru_s[_i], _cmv_s[_i],
                         _var_s[_i], _op_s[_i], _dep_s[_i]))
                 # O cartão do PERÍODO fecha a fileira: é o consolidado dos meses
                 # escolhidos, para a comparação não exigir somar de cabeça.
                 _partes_mes.append(_cartao_mes(
-                    "Período", sum(_rec_bru_s), _rec_liq_t, sum(_cmv_s), sum(_var_s),
+                    "Período", _rec_bru_t, sum(_cmv_s), sum(_var_s),
                     sum(_op_s), sum(_dep_s), destaque=True))
                 _partes_mes.append("</div>")
                 st.markdown("".join(_partes_mes), unsafe_allow_html=True)
@@ -7117,9 +7145,9 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                         pct_do_despop = (v_grp / v_pai * 100) if v_pai else 0
                     else:
                         pct_do_despop = (v_grp / desp_op_tv_kpi * 100) if desp_op_tv_kpi else 0
-                    # % que o grupo representa da Receita Líquida -- mesmo cálculo
+                    # % que o grupo representa da Receita Bruta -- mesmo cálculo
                     # já usado no card "Resumo Gerencial" (tv-cost-pct) logo acima.
-                    pct_da_receita = (v_grp / rec_liq_real * 100) if rec_liq_real else 0
+                    pct_da_receita = (v_grp / rec_bruta_real * 100) if rec_bruta_real else 0
                     _pct_saidas_linha = ((v_grp / _saidas_op_var_tv * 100)
                                          if _saidas_op_var_tv else 0)
                     pct_barra = max(3, min(100, v_grp / (v_pai if eh_detalhe else max_despop) * 100))
@@ -7143,8 +7171,8 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                         _vals_m = [abs(get_valor_consolidado_multi(
                             list_df_real_tv, linha_grp, [m_map_tv[_m]],
                             exato_linha_sintetica=True)) for _m in meses_ativos_tv]
-                        _pcts_m = [(_v / _rec_liq_s[_i] * 100)
-                                   if _i < len(_rec_liq_s) and _rec_liq_s[_i] else 0
+                        _pcts_m = [(_v / _rec_bru_s[_i] * 100)
+                                   if _i < len(_rec_bru_s) and _rec_bru_s[_i] else 0
                                    for _i, _v in enumerate(_vals_m)]
                         _teto_calor = max(_pcts_m) or 1.0
                         # Na linha de DETALHE o percentual de cada mês é contra o
@@ -7172,7 +7200,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                             # TRÊS leituras por célula, sempre na mesma ordem:
                             #   1º  peso no bloco (ou no PAI, na linha recuada);
                             #   2º  peso nas saídas operacionais + variáveis do mês;
-                            #   3º  peso na receita líquida do mês.
+                            #   3º  peso na receita bruta do mês.
                             # A linha recuada tinha só a primeira -- faltava nela o
                             # % da receita que todas as outras traziam.
                             _base_sai = (_saidas_mes_tv[_i_m]
@@ -7199,8 +7227,8 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                                 f'<span class="sec">{_pct_m}</span></td>')
 
                         _total_grp = sum(_vals_m)
-                        _pct_tot = (f"{_total_grp / _rec_liq_t * 100:.1f}% rec".replace(".", ",")
-                                    if _rec_liq_t else "—")
+                        _pct_tot = (f"{_total_grp / _rec_bru_t * 100:.1f}% rec".replace(".", ",")
+                                    if _rec_bru_t else "—")
                         # O peso do período mora aqui agora, junto do valor, na
                         # mesma forma das células de mês.
                         _sai_t = sum(_saidas_mes_tv)
@@ -7247,7 +7275,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                     # O detalhe NAO entra na soma: ele ja esta dentro do pai.
                     _soma_grupos = sum(v for _n, v, _d, _l, _p, _lp in ranque_despop if not _d)
                     _pct_soma = (_soma_grupos / desp_op_tv_kpi * 100) if desp_op_tv_kpi else 0
-                    _pct_soma_rec = (_soma_grupos / rec_liq_real * 100) if rec_liq_real else 0
+                    _pct_soma_rec = (_soma_grupos / rec_bruta_real * 100) if rec_bruta_real else 0
                     linhas_despop.append(
                         '<div class="tv-rank-row" style="border-top:1px solid '
                         f'{COLORS["border"]};margin-top:6px;padding-top:9px;font-weight:700;">'
@@ -7265,7 +7293,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                         f"Os cinco maiores somam {_pct_soma:.0f}% das despesas operacionais "
                         f"({formata_m(desp_op_tv_kpi)}). <b>saí.</b> = peso nas saídas "
                         f"operacionais + variáveis ({formata_m(_saidas_op_var_tv)}); "
-                        "<b>rec.</b> = peso na receita líquida. A linha recuada é um detalhe "
+                        "<b>rec.</b> = peso na receita bruta. A linha recuada é um detalhe "
                         "de dentro do grupo acima e não entra na soma.</div>"
                     )
                 if _abrir_por_mes_tv:
@@ -7276,7 +7304,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                         "Em cada célula, na ordem: <b>op</b> = peso nas despesas "
                         "operacionais do mês (na linha recuada, <b>grupo</b> = peso no grupo "
                         "acima) · <b>saí</b> = peso nas saídas operacionais + variáveis do "
-                        "mês · <b>rec</b> = peso na receita líquida do mês.</div>"
+                        "mês · <b>rec</b> = peso na receita bruta do mês.</div>"
                     )
                 linhas_despop.append("</div>")
                 _html_grupos_tv = "".join(linhas_despop)
@@ -7478,8 +7506,8 @@ MODELOS_RELATORIO = {
             "LJ JATUARANA 6040", "LJ JK 12478", "LJ MACHAD 21462", "LJ MARECHAL 6039",
             "LJ NV ERA 18539", "LJ PVH1 11927", "LJ PVH2 14625", "LJ QDB 910332", "LJ SETE 6052",
         ],
-        # Fecha a visão com a linha de % do EBITDA sobre a receita líquida,
-        # como no relatório que a coordenação já recebia.
+        # Fecha a visão com a linha de % do EBITDA sobre a receita BRUTA
+        # (até 10/12/2026 era sobre a líquida, como no relatório antigo).
         "linha_percentual_ebitda": True,
         # Uma aba "Anual - <visão>" para cada visão consolidada do
         # departamento, no formato mês a mês com Orçado e Realizado.
@@ -16315,7 +16343,7 @@ def _criar_aba_resumo_anual(wb, nomes_usados, nome_visao, df_orc, df_real,
     """Uma aba por visão consolidada, no formato que a coordenação já usava na
     mão: as linhas da DRE nas linhas, os meses nas colunas, e cada mês aberto
     em ORÇADO e REALIZADO. Fecha com o percentual do EBITDA sobre a receita
-    líquida, mês a mês.
+    bruta, mês a mês (régua única dos percentuais do painel).
 
     O percentual é a leitura que importa aqui: o EBITDA em reais sobe junto
     com a venda, e só a margem mostra se a unidade ficou mais eficiente. Ele é
@@ -16333,7 +16361,7 @@ def _criar_aba_resumo_anual(wb, nomes_usados, nome_visao, df_orc, df_real,
         ws,
         f"{gerado_em} · Todos os meses disponíveis na planilha, independentemente do período "
         f"escolhido para as outras abas. Cada mês em Orçado e Realizado; a última linha traz o "
-        f"EBITDA em % da Receita Operacional Líquida, calculado mês a mês.",
+        f"EBITDA em % da Receita Operacional Bruta, calculado mês a mês.",
         2, n_col,
     )
 
@@ -16399,9 +16427,9 @@ def _criar_aba_resumo_anual(wb, nomes_usados, nome_visao, df_orc, df_real,
             col += 2
         linha += 1
 
-    # ---- Linha final: EBITDA em % da receita líquida ----
+    # ---- Linha final: EBITDA em % da receita BRUTA (linha 1 da DRE) ----
     ebitda = valores_por_conta.get(str(GRUPO_EBITDA_DRE))
-    receita = valores_por_conta.get("3")
+    receita = valores_por_conta.get("1")
     if ebitda and receita:
         linha += 1
         celula = ws.cell(row=linha, column=1, value=f"{GRUPO_EBITDA_DRE} - EBITDA (%)")
@@ -16430,7 +16458,7 @@ def _criar_aba_resumo_anual(wb, nomes_usados, nome_visao, df_orc, df_real,
         linha += 2
         _escrever_legenda(
             ws,
-            "EBITDA (%) = EBITDA do mês dividido pela Receita Operacional Líquida do mesmo mês. "
+            "EBITDA (%) = EBITDA do mês dividido pela Receita Operacional Bruta do mesmo mês. "
             "A coluna TOTAL usa o acumulado do período, não a média dos meses — com faturamento "
             "desigual entre eles, as duas contas dão resultados diferentes.",
             linha, n_col,
@@ -16762,7 +16790,7 @@ def montar_relatorio_excel(
         v_real, v_orc = _valores_conta_resumo(conta)
         linhas_resumo.append((conta, v_real, v_orc, False))
 
-    # Linha de fechamento das coordenações: o EBITDA em % da receita líquida.
+    # Linha de fechamento das coordenações: o EBITDA em % da receita BRUTA.
     # É a leitura que a operação usa -- o valor absoluto do EBITDA sobe junto
     # com a venda, e só o percentual mostra se a loja ficou mais ou menos
     # eficiente no mês.
@@ -16771,7 +16799,7 @@ def montar_relatorio_excel(
         linha_ebitda = next(
             (c for c in contas_sel if _numero_linha_dre(c) == str(GRUPO_EBITDA_DRE)), None
         )
-        linha_receita = next((c for c in contas_sel if _numero_linha_dre(c) == "3"), None)
+        linha_receita = next((c for c in contas_sel if _numero_linha_dre(c) == "1"), None)
         if linha_ebitda and linha_receita:
             ebitda_real, ebitda_orc = _valores_conta_resumo(linha_ebitda)
             receita_real, receita_orc = _valores_conta_resumo(linha_receita)
@@ -16846,7 +16874,7 @@ def montar_relatorio_excel(
         linha += 1
         _escrever_legenda(
             ws1,
-            "11 - EBITDA (%) = EBITDA dividido pela Receita Operacional Líquida. O desvio da "
+            "11 - EBITDA (%) = EBITDA dividido pela Receita Operacional Bruta. O desvio da "
             "última coluna está em pontos percentuais (realizado menos orçado), não em % do "
             "orçado como nas linhas acima.",
             linha, 5,
@@ -17355,7 +17383,8 @@ def _avaliar_alertas_controladoria(
     colunas_mes = list(m_map_alertas.values())
     margens = []
     for col in colunas_mes:
-        rec_mes = get_valor_consolidado_multi(list_real, "3 - Receita Operacional Liquida", [col])
+        # Margem sobre a receita BRUTA, a mesma do cartão da Visão Geral.
+        rec_mes = get_valor_consolidado_multi(list_real, "1 - Receita Operacional Bruta", [col])
         ebitda_mes = get_valor_consolidado_multi(list_real, "11 - EBITDA", [col])
         if rec_mes:
             margens.append((col, ebitda_mes / rec_mes * 100))
@@ -17935,10 +17964,11 @@ def _deltas_pendentes_do_fechamento(df_fech, cols_periodo, cols_dados,
 #   o realizado MENOS o que ainda falta lançar nele (ICMS, folha: processos
 #   diferentes de OK na planilha de Fechamento, estimados do mesmo jeito que
 #   o cartão da Visão Geral, por _deltas_pendentes_do_fechamento);
-# - mês EM ABERTO = o mês dos dados: a receita líquida entra no RITMO dos dias
-#   já lançados (realizado ÷ dias decorridos × dias do mês, a conta da faixa
-#   de ritmo) e o EBITDA na MARGEM MÉDIA dos meses da base -- a margem do mês
-#   parcial não presta, porque ICMS e folha chegam no fechamento;
+# - mês EM ABERTO = o mês dos dados: a receita (líquida e bruta) entra no RITMO
+#   dos dias já lançados (realizado ÷ dias decorridos × dias do mês, a conta da
+#   faixa de ritmo) e o EBITDA na MARGEM MÉDIA dos meses da base, sobre a receita
+#   BRUTA -- a margem do mês parcial não presta, porque ICMS e folha chegam no
+#   fechamento;
 # - meses RESTANTES = média dos meses da base (3, 6 ou todos os fechados).
 # Função pura, com os valores injetados, para a suíte testar sem planilha.
 def deltas_de_fechamento_por_mes(detalhes):
@@ -17971,8 +18001,15 @@ def forecast_rolling_do_ano(valor_real, valor_orc, colunas_ano, hoje_dados, mese
     restantes (projeção dos meses que não começaram), forecast, orcado,
     desvio e pct; "margem" (%) lancado / fechados / forecast / orcado; e os
     metadados do modelo (fechados, aberto, restantes, dias, base, médias,
-    series por mês para o gráfico)."""
+    series por mês para o gráfico).
+
+    A MARGEM é sobre a RECEITA BRUTA (10/12/2026), a régua de todo o painel:
+    "receita_bruta" sai no mesmo formato de "receita". Lançamento pendente
+    não mexe nela (o ICMS é dedução), então seu "pendente" é sempre zero; o
+    mês em aberto vai no ritmo dos dias lançados e os que faltam, na média
+    da base."""
     receita, ebitda = "3 - Receita Operacional Liquida", "11 - EBITDA"
+    bruta = "1 - Receita Operacional Bruta"
     deltas_por_mes = deltas_por_mes or {}
     colunas = [str(c) for c in colunas_ano]
     col_aberto, dias_dec, dias_mes = None, 0, 0
@@ -17986,6 +18023,7 @@ def forecast_rolling_do_ano(valor_real, valor_orc, colunas_ano, hoje_dados, mese
 
     rec_raw = {c: float(valor_real(receita, c) or 0.0) for c in colunas}
     eb_raw = {c: float(valor_real(ebitda, c) or 0.0) for c in colunas}
+    bru_raw = {c: float(valor_real(bruta, c) or 0.0) for c in colunas}
     candidatos = colunas[:idx_aberto] if idx_aberto is not None else colunas
     fechados = [c for c in candidatos if rec_raw[c] != 0 or eb_raw[c] != 0]
     ultimo_idx = idx_aberto if idx_aberto is not None else (colunas.index(fechados[-1]) if fechados else -1)
@@ -18001,23 +18039,31 @@ def forecast_rolling_do_ano(valor_real, valor_orc, colunas_ano, hoje_dados, mese
     n_base = len(base_cols)
     media_rec = sum(rec_adj[c] for c in base_cols) / n_base if n_base else 0.0
     media_eb = sum(eb_adj[c] for c in base_cols) / n_base if n_base else 0.0
-    soma_rec_base = sum(rec_adj[c] for c in base_cols)
-    margem_base = (sum(eb_adj[c] for c in base_cols) / soma_rec_base) if soma_rec_base else 0.0
+    media_bru = sum(bru_raw[c] for c in base_cols) / n_base if n_base else 0.0
+    # Margem da base = EBITDA ajustado ÷ receita BRUTA dos meses-base.
+    soma_bru_base = sum(bru_raw[c] for c in base_cols)
+    margem_base = (sum(eb_adj[c] for c in base_cols) / soma_bru_base) if soma_bru_base else 0.0
 
-    # Mês em aberto: receita no ritmo dos dias lançados; EBITDA na margem da base.
+    # Mês em aberto: receita (líquida e bruta) no ritmo dos dias lançados;
+    # EBITDA = bruta projetada × margem da base.
     rec_aberto_real = rec_raw[col_aberto] if col_aberto else 0.0
     eb_aberto_real = eb_raw[col_aberto] if col_aberto else 0.0
+    bru_aberto_real = bru_raw[col_aberto] if col_aberto else 0.0
     if col_aberto:
         if rec_aberto_real > 0 and dias_dec:
             rec_aberto_proj = rec_aberto_real / dias_dec * dias_mes
         else:
             rec_aberto_proj = media_rec
+        if bru_aberto_real > 0 and dias_dec:
+            bru_aberto_proj = bru_aberto_real / dias_dec * dias_mes
+        else:
+            bru_aberto_proj = media_bru
         if n_base:
-            eb_aberto_proj = rec_aberto_proj * margem_base
+            eb_aberto_proj = bru_aberto_proj * margem_base
         else:
             eb_aberto_proj = (eb_aberto_real / dias_dec * dias_mes) if dias_dec else 0.0
     else:
-        rec_aberto_proj, eb_aberto_proj = 0.0, 0.0
+        rec_aberto_proj, eb_aberto_proj, bru_aberto_proj = 0.0, 0.0, 0.0
 
     n_rest = len(restantes)
 
@@ -18037,14 +18083,16 @@ def forecast_rolling_do_ano(valor_real, valor_orc, colunas_ano, hoje_dados, mese
         }
     rec = _linha(rec_raw, rec_adj, rec_aberto_real, rec_aberto_proj, media_rec, receita)
     eb = _linha(eb_raw, eb_adj, eb_aberto_real, eb_aberto_proj, media_eb, ebitda)
+    # A bruta não tem ajuste de fechamento: o "ajustado" dela é o próprio lançado.
+    bru = _linha(bru_raw, {c: bru_raw[c] for c in fechados}, bru_aberto_real, bru_aberto_proj, media_bru, bruta)
 
     def _pct(num, den):
         return (num / den * 100.0) if den else None
     margem = {
-        "lancado": _pct(eb["lancado"], rec["lancado"]),
-        "fechados": _pct(eb["fechados_ajustado"], rec["fechados_ajustado"]),
-        "forecast": _pct(eb["forecast"], rec["forecast"]),
-        "orcado": _pct(eb["orcado"], rec["orcado"]),
+        "lancado": _pct(eb["lancado"], bru["lancado"]),
+        "fechados": _pct(eb["fechados_ajustado"], bru["fechados_ajustado"]),
+        "forecast": _pct(eb["forecast"], bru["forecast"]),
+        "orcado": _pct(eb["orcado"], bru["orcado"]),
     }
     series = []
     for c in colunas:
@@ -18059,7 +18107,7 @@ def forecast_rolling_do_ano(valor_real, valor_orc, colunas_ano, hoje_dados, mese
     for item in series:
         item["orcado"] = float(valor_orc(ebitda, item["col"]) or 0.0)
     return {
-        "receita": rec, "ebitda": eb, "margem": margem,
+        "receita": rec, "receita_bruta": bru, "ebitda": eb, "margem": margem,
         "fechados": fechados, "aberto": col_aberto, "restantes": restantes,
         "dias_decorridos": dias_dec, "dias_mes": dias_mes,
         "base": base_cols, "margem_base": margem_base * 100.0,
@@ -20098,7 +20146,9 @@ def excel_do_rascunho(df, totais, meses_ano, premissas, meses_fechados, ano_base
 # própria Controladoria) segue exatamente como antes.
 CODIGO_MKT_GESTAO_CP = "6.24.2"
 CODIGOS_MKT_FORA_1PCT = ["6.24.2.5", "6.24.2.6"]
-LINHA_RECEITA_LIQUIDA = "3 - Receita Operacional Liquida"
+# A receita que serve de base a todo "% da receita" e "por R$ 1.000 vendidos"
+# dos departamentos: a BRUTA (régua única dos percentuais, 10/12/2026).
+LINHA_RECEITA_DOS_PERCENTUAIS = "1 - Receita Operacional Bruta"
 CANAIS_MKT = [
     ("Loja", "LJ CONSOLIDADO", True),
     ("Venda Direta", "VD CONSOLIDADO", False),
@@ -20245,7 +20295,7 @@ def _painel_dept_mkt(ctx):
             fora_do_1pct += fora_do_canal
             investido -= fora_do_canal
         orcado = _somar_codigo_com_filhas(df_o, CODIGO_MKT_GESTAO_CP, colunas)
-        receita = get_valor_consolidado_multi([df_r], LINHA_RECEITA_LIQUIDA, colunas)
+        receita = get_valor_consolidado_multi([df_r], LINHA_RECEITA_DOS_PERCENTUAIS, colunas)
         investido_abs, orcado_abs = abs(investido), abs(orcado)
         total_inv += investido_abs
         total_rec += abs(receita)
@@ -20257,7 +20307,7 @@ def _painel_dept_mkt(ctx):
             "Investido (R$)": investido_abs,
             "Orçado (R$)": orcado_abs,
             "Desvio (R$)": investido_abs - orcado_abs,
-            "Receita do canal (R$)": abs(receita),
+            "Receita bruta do canal (R$)": abs(receita),
             "% da receita": (investido_abs / abs(receita) * 100) if receita else float("nan"),
         })
 
@@ -20271,7 +20321,7 @@ def _painel_dept_mkt(ctx):
             "Investido (R$)": abs(fora_do_1pct),
             "Orçado (R$)": 0.0,
             "Desvio (R$)": abs(fora_do_1pct),
-            "Receita do canal (R$)": float("nan"),
+            "Receita bruta do canal (R$)": float("nan"),
             "% da receita": float("nan"),
         })
         total_inv += abs(fora_do_1pct)
@@ -20285,7 +20335,7 @@ def _painel_dept_mkt(ctx):
             "Investido (R$)": total_inv,
             "Orçado (R$)": _soma_orcado,
             "Desvio (R$)": total_inv - _soma_orcado,
-            "Receita do canal (R$)": total_rec,
+            "Receita bruta do canal (R$)": total_rec,
             "% da receita": (total_inv / total_rec * 100) if total_rec else float("nan"),
         })
 
@@ -20295,9 +20345,10 @@ def _painel_dept_mkt(ctx):
     investido_loja = loja["Investido (R$)"] if loja else 0.0
     folga_loja = teto_loja - investido_loja
     consumo_loja = (investido_loja / teto_loja * 100) if teto_loja else float("nan")
-    # Referência: quanto seria 1% da receita que o canal realizou.
+    # Referência: quanto seria 1% da receita BRUTA que o canal realizou -- a
+    # mesma base da coluna "% da receita" da tabela.
     um_pct_receita_loja = (
-        loja["Receita do canal (R$)"] * REFERENCIA_MKT_PCT_LOJA / 100 if loja else 0.0
+        loja["Receita bruta do canal (R$)"] * REFERENCIA_MKT_PCT_LOJA / 100 if loja else 0.0
     )
 
     st.markdown(
@@ -20343,7 +20394,7 @@ def _painel_dept_mkt(ctx):
         "é o próprio orçamento daquele canal — o 1% já está embutido ali. VD e ABPR têm orçamento "
         "próprio, à parte dessa regra. No canal Loja, o Encontro de Ciclo e as Outras Despesas de "
         "Marketing saem da conta do 1% e aparecem no indicador ao lado, como no relatório que vai "
-        "para o gestor. Referência: 1% da receita que a Loja realizou no período daria "
+        "para o gestor. Referência: 1% da receita bruta que a Loja realizou no período daria "
         f"{formata_valor_curto(um_pct_receita_loja)} — comparar com o orçamento mostra se ele "
         "ainda acompanha a venda real."
     )
@@ -20364,7 +20415,7 @@ def _painel_dept_compras(ctx):
                 unsafe_allow_html=True)
 
     colunas = ctx["colunas"]
-    receita = abs(get_valor_consolidado_multi(ctx["dfs_real"], LINHA_RECEITA_LIQUIDA, colunas))
+    receita = abs(get_valor_consolidado_multi(ctx["dfs_real"], LINHA_RECEITA_DOS_PERCENTUAIS, colunas))
     cmv = abs(get_valor_consolidado_multi(ctx["dfs_real"], "4 - Custo das Vendas", colunas))
     # Mercadorias não tem linha da DRE, então não tem orçamento próprio. A
     # referência possível é o orçado do Custo das Vendas, que é onde ela
@@ -20433,7 +20484,7 @@ def _painel_dept_suprimentos(ctx):
                 unsafe_allow_html=True)
 
     colunas = ctx["colunas"]
-    receita = abs(get_valor_consolidado_multi(ctx["dfs_real"], LINHA_RECEITA_LIQUIDA, colunas))
+    receita = abs(get_valor_consolidado_multi(ctx["dfs_real"], LINHA_RECEITA_DOS_PERCENTUAIS, colunas))
     custeio = abs(_total_dre(ctx["dfs_real"], ctx["linhas_raiz"], colunas))
 
     try:
@@ -20522,7 +20573,7 @@ def _painel_dept_rh(ctx):
                 unsafe_allow_html=True)
 
     colunas = ctx["colunas"]
-    receita = abs(get_valor_consolidado_multi(ctx["dfs_real"], LINHA_RECEITA_LIQUIDA, colunas))
+    receita = abs(get_valor_consolidado_multi(ctx["dfs_real"], LINHA_RECEITA_DOS_PERCENTUAIS, colunas))
 
     def _valor(termo, dfs=None):
         # Idem: hora extra e rescisões precisam ser encontradas mesmo que o
@@ -20764,7 +20815,7 @@ def _painel_dept_adm(ctx):
     universo = ctx.get("linhas_todas") or ctx["linhas_resolvidas"]
     raizes = ctx["linhas_raiz"]
 
-    receita = abs(get_valor_consolidado_multi(ctx["dfs_real"], LINHA_RECEITA_LIQUIDA, colunas))
+    receita = abs(get_valor_consolidado_multi(ctx["dfs_real"], LINHA_RECEITA_DOS_PERCENTUAIS, colunas))
 
     def _pct_receita(valor):
         if not receita:
@@ -20958,7 +21009,8 @@ def _painel_dept_coordenacao(ctx):
     muda só o conjunto de abas que cada uma responde.
 
     A leitura é a da operação: da receita ao EBITDA, com o percentual de cada
-    etapa sobre a receita líquida. O valor absoluto sobe junto com a venda, e
+    etapa sobre a receita BRUTA (régua única dos percentuais, 10/12/2026; a
+    líquida aparece só como valor). O valor absoluto sobe junto com a venda, e
     é só o percentual que mostra se a unidade ficou mais ou menos eficiente.
 
     Abaixo, o ranking por unidade: para quem coordena 13 lojas, a pergunta
@@ -20976,6 +21028,9 @@ def _painel_dept_coordenacao(ctx):
 
     receita = _valor(ctx["dfs_real"], _linha(3))
     receita_orc = _valor(ctx["dfs_orc"], _linha(3))
+    # Base dos percentuais: a receita bruta (linha 1), no realizado e no orçado.
+    bruta = _valor(ctx["dfs_real"], _linha(1))
+    bruta_orc = _valor(ctx["dfs_orc"], _linha(1))
     ebitda = _valor(ctx["dfs_real"], _linha(GRUPO_EBITDA_DRE))
     ebitda_orc = _valor(ctx["dfs_orc"], _linha(GRUPO_EBITDA_DRE))
 
@@ -20996,10 +21051,10 @@ def _painel_dept_coordenacao(ctx):
             ("EBITDA", formata_valor_curto(ebitda), cor_variacao(ebitda - ebitda_orc),
              (f"{_pct(ebitda, ebitda_orc):.0f}% do orçado".replace(".", ",")
               if ebitda_orc else "sem orçamento no período")),
-            ("EBITDA %", _texto_pct(ebitda, receita),
-             cor_variacao(_pct(ebitda, receita) - _pct(ebitda_orc, receita_orc)
-                          if receita and receita_orc else 0),
-             (f"orçado {_texto_pct(ebitda_orc, receita_orc)}" if receita_orc
+            ("EBITDA % · s/ receita bruta", _texto_pct(ebitda, bruta),
+             cor_variacao(_pct(ebitda, bruta) - _pct(ebitda_orc, bruta_orc)
+                          if bruta and bruta_orc else 0),
+             (f"orçado {_texto_pct(ebitda_orc, bruta_orc)}" if bruta_orc
               else "sem orçamento no período")),
             ("Desvio do EBITDA", formata_valor_curto(ebitda - ebitda_orc),
              cor_variacao(ebitda - ebitda_orc), "realizado menos orçado"),
@@ -21025,13 +21080,13 @@ def _painel_dept_coordenacao(ctx):
             # Em módulo: na planilha o custo é negativo, e "-37,3%" para o
             # CMV faz o leitor parar para interpretar sinal quando a
             # pergunta é simplesmente quanto da receita aquela linha come.
-            "% da receita": abs(_pct(real, receita)),
+            "% da receita": abs(_pct(real, bruta)),
         })
     _tabela_departamento(linhas_dre_op, colunas_percentual=("% da receita",))
     st.caption(
         "O desvio é **realizado menos orçado**, a mesma conta do relatório em Excel: em linha "
         "de custo, negativo é ter gastado menos que o previsto. A coluna % da receita vem em "
-        "módulo — é o peso da linha sobre a receita líquida, e é ela que diz se a estrutura "
+        "módulo — é o peso da linha sobre a receita bruta, e é ela que diz se a estrutura "
         "acompanhou o crescimento da venda ou comeu a margem. A última linha é o EBITDA %, "
         "o fechamento que a coordenação acompanha."
     )
@@ -21062,11 +21117,13 @@ def _painel_dept_coordenacao(ctx):
     for nome, df_o, df_r in zip(unidades, dfs_orc_un, dfs_real_un):
         if df_r is None or df_r.empty:
             continue
-        rec_u = get_valor_consolidado_multi([df_r], _linha(3), colunas, exato_linha_sintetica=True)
+        # Receita BRUTA da unidade: é a coluna da tabela e a base do EBITDA %,
+        # para a conta fechar com o que está escrito ao lado.
+        rec_u = get_valor_consolidado_multi([df_r], _linha(1), colunas, exato_linha_sintetica=True)
         ebi_u = get_valor_consolidado_multi([df_r], _linha(GRUPO_EBITDA_DRE), colunas,
                                             exato_linha_sintetica=True)
         rec_o = get_valor_consolidado_multi(
-            [df_o] if df_o is not None else [], _linha(3), colunas, exato_linha_sintetica=True)
+            [df_o] if df_o is not None else [], _linha(1), colunas, exato_linha_sintetica=True)
         ebi_o = get_valor_consolidado_multi(
             [df_o] if df_o is not None else [], _linha(GRUPO_EBITDA_DRE), colunas,
             exato_linha_sintetica=True)
@@ -21074,7 +21131,7 @@ def _painel_dept_coordenacao(ctx):
             continue
         linhas_unidade.append({
             "Unidade": nome,
-            "Receita (R$)": rec_u,
+            "Receita bruta (R$)": rec_u,
             "% da meta de receita": _pct(rec_u, rec_o),
             "EBITDA (R$)": ebi_u,
             "EBITDA %": _pct(ebi_u, rec_u),
@@ -21098,11 +21155,11 @@ def _painel_dept_coordenacao(ctx):
                 unidade["EBITDA %"] - mediana if unidade["EBITDA %"] == unidade["EBITDA %"]
                 else float("nan")
             )
-        total_rec = sum(u["Receita (R$)"] for u in linhas_unidade)
+        total_rec = sum(u["Receita bruta (R$)"] for u in linhas_unidade)
         total_ebi = sum(u["EBITDA (R$)"] for u in linhas_unidade)
         linhas_unidade.append({
             "Unidade": f"TOTAL — {len(linhas_unidade)} unidades",
-            "Receita (R$)": total_rec,
+            "Receita bruta (R$)": total_rec,
             "% da meta de receita": float("nan"),
             "EBITDA (R$)": total_ebi,
             "EBITDA %": _pct(total_ebi, total_rec),
@@ -21116,7 +21173,8 @@ def _painel_dept_coordenacao(ctx):
     )
     st.caption(
         "Ordenado pela margem de EBITDA, não pelo faturamento: a loja maior quase sempre "
-        "lidera em receita, e isso não diz se ela é bem operada. Comparar o EBITDA % com o "
+        "lidera em receita, e isso não diz se ela é bem operada. O EBITDA % é sobre a receita "
+        "bruta, a coluna ao lado. Comparar o EBITDA % com o "
         "orçado da própria unidade evita cobrar de uma loja nova a margem de uma madura. "
         + (f"A coluna p.p. vs mediana mede a distância para a mediana da rede "
            f"({mediana:.1f}%)".replace(".", ",") + " — negativo é estar abaixo do normal daqui. "
@@ -21295,7 +21353,7 @@ with tab1:
             })
 
             # ---- Impacto no resultado da empresa (Receita, EBITDA, Custos+Despesas totais) ----
-            rec_liq_real_dept = get_valor_consolidado_multi(list_df_real, "3 - Receita Operacional Liquida", cols_kpi)
+            rec_bruta_real_dept = get_valor_consolidado_multi(list_df_real, "1 - Receita Operacional Bruta", cols_kpi)
             ebitda_real_dept = get_valor_consolidado_multi(list_df_real, "11 - EBITDA", cols_kpi)
             cmv_real_dept = abs(get_valor_consolidado_multi(list_df_real, "4 - ", cols_kpi, exato_linha_sintetica=True)) \
                 or abs(get_valor_consolidado_multi(list_df_real, "4 - Custo das Vendas", cols_kpi))
@@ -21303,7 +21361,7 @@ with tab1:
             dop_real_dept = abs(get_valor_consolidado_multi(list_df_real, "8 - Despesas Operacionais", cols_kpi))
             total_custos_desp_dept = cmv_real_dept + dvar_real_dept + dop_real_dept
 
-            pct_da_receita_dept = (dept_real_abs / rec_liq_real_dept * 100) if rec_liq_real_dept else 0.0
+            pct_da_receita_dept = (dept_real_abs / rec_bruta_real_dept * 100) if rec_bruta_real_dept else 0.0
             pct_do_ebitda_dept = (dept_real_abs / abs(ebitda_real_dept) * 100) if ebitda_real_dept else 0.0
             pct_dos_custos_dept = (dept_real_abs / total_custos_desp_dept * 100) if total_custos_desp_dept else 0.0
 
@@ -21311,7 +21369,7 @@ with tab1:
             st.markdown('<div class="section-title">🎯 Peso do Departamento no Resultado da Empresa</div>', unsafe_allow_html=True)
             st.markdown(
                 render_kpi_row([
-                    dict(label="% DA RECEITA LÍQUIDA", value=f"{pct_da_receita_dept:.1f}%",
+                    dict(label="% DA RECEITA BRUTA", value=f"{pct_da_receita_dept:.1f}%",
                          value_color=COLORS["text"], subtext="O quanto o departamento consome da receita", icon="💰"),
                     dict(label="% DO EBITDA DA EMPRESA", value=f"{pct_do_ebitda_dept:.1f}%",
                          value_color=COLORS["warning"], subtext=f"EBITDA do período: {formata_brl(ebitda_real_dept)}", icon="📐"),
@@ -21485,12 +21543,15 @@ with tab1:
         # ---- KPIs executivos da visão geral ----
         rec_liq_real_kpi = get_valor_consolidado_multi(list_df_real, "3 - Receita Operacional Liquida", cols_kpi)
         rec_liq_orc_kpi = get_valor_consolidado_multi(list_df_orc, "3 - Receita Operacional Liquida", cols_kpi)
+        # A receita BRUTA é a base da margem (régua única dos percentuais,
+        # 10/12/2026). A líquida continua no cartão ao lado, como valor.
+        rec_bruta_real_kpi = get_valor_consolidado_multi(list_df_real, "1 - Receita Operacional Bruta", cols_kpi)
 
 
         ebitda_real_kpi = get_valor_consolidado_multi(list_df_real, "11 - EBITDA", cols_kpi)
         ebitda_orc_kpi = get_valor_consolidado_multi(list_df_orc, "11 - EBITDA", cols_kpi)
 
-        margem_ebitda_kpi = (ebitda_real_kpi / rec_liq_real_kpi * 100) if rec_liq_real_kpi != 0 else 0
+        margem_ebitda_kpi = (ebitda_real_kpi / rec_bruta_real_kpi * 100) if rec_bruta_real_kpi != 0 else 0
 
         diff_ebitda_kpi = ebitda_real_kpi - ebitda_orc_kpi
         pct_ebitda_kpi = (diff_ebitda_kpi / abs(ebitda_orc_kpi)) * 100 if ebitda_orc_kpi != 0 else 0
@@ -21526,7 +21587,7 @@ with tab1:
                         list_df_real, linha, [col]),
                 )
                 _margem_proj_val = projetar_margem_fechamento(
-                    rec_liq_real_kpi, ebitda_real_kpi, _d_rec_f, _d_eb_f)
+                    rec_bruta_real_kpi, ebitda_real_kpi, _d_eb_f)
                 if _margem_proj_val is not None:
                     _margem_sub = f"Projeção de fechamento: {_margem_proj_val:.1f}%"
                     _cor_sub_margem = COLORS["warning"]
@@ -21566,7 +21627,7 @@ with tab1:
                      subtext=f"Orçado: {formata_brl(ebitda_orc_kpi)}", progress_pct=pct_lucro_prog, icon="📈"),
                 dict(label="VARIAÇÃO EBITDA", value=formata_brl(diff_ebitda_kpi), value_color=cor_diff_eb,
                      subtext=f"{pct_ebitda_kpi:+.1f}% vs Orçamento", subtext_color=cor_diff_eb, icon="⚖️"),
-                dict(label="MARGEM EBITDA %", value=f"{margem_ebitda_kpi:.1f}%", value_color=cor_mg_eb,
+                dict(label="MARGEM EBITDA % · S/ REC. BRUTA", value=f"{margem_ebitda_kpi:.1f}%", value_color=cor_mg_eb,
                      subtext=_margem_sub, subtext_color=_cor_sub_margem, icon="🎯"),
             ]),
             unsafe_allow_html=True,
@@ -21830,7 +21891,7 @@ with tab1:
             _var_vg = _mag_vg("6 - Despesas Variáveis", False) or _mag_vg("Despesas Variáveis", False)
             _pes_vg, _mkt_vg, _ocu_vg = _mag_vg(_lin_pes), _mag_vg(_lin_mkt), _mag_vg(_lin_ocu)
             _base_sim = {
-                "rec_liq": rec_liq_real_kpi, "cmv": _cmv_vg, "desp_var": _var_vg,
+                "rec_liq": rec_liq_real_kpi, "rec_bruta": rec_bruta_real_kpi, "cmv": _cmv_vg, "desp_var": _var_vg,
                 "pessoal": _pes_vg, "marketing": _mkt_vg, "ocupacao": _ocu_vg,
                 "ebitda": ebitda_real_kpi,
                 "variaveis_com_controle": (
@@ -21838,7 +21899,7 @@ with tab1:
             }
             _c_txt, _c_btn = st.columns([1, 0.2])
             _c_txt.caption(
-                "Mexa nos controles e veja EBITDA e margem do período recalculados na hora. "
+                "Mexa nos controles e veja EBITDA e margem (sobre a receita bruta) do período recalculados na hora. "
                 "CMV e despesas variáveis acompanham a receita (o CMV ainda aceita ajuste próprio); "
                 "folha, marketing e ocupação só mudam pelo próprio controle."
             )
@@ -21931,11 +21992,13 @@ with tab1:
             ebitda = get_valor_consolidado_multi(list_df_real, "11 - EBITDA", cols_kpi)
             ebit = margem_bruta - abs(sga_total) - abs(deprec)
 
-            base_rec = rec_liq if rec_liq != 0 else 1.0
+            # 100% = receita BRUTA (régua única dos percentuais, 10/12/2026):
+            # as deduções aparecem como o primeiro degrau, e a líquida, abaixo de 100.
+            base_rec = rec_bruta if rec_bruta != 0 else 1.0
 
-            p_rec_bruta = round((rec_bruta / base_rec) * 100)
+            p_rec_bruta = 100
             p_deducoes = round((deducoes / base_rec) * 100)
-            p_rec_liq = 100
+            p_rec_liq = round((rec_liq / base_rec) * 100)
             p_cmv = round((-abs(cmv_bridge) / base_rec) * 100)
             p_mb = round((margem_bruta / base_rec) * 100)
             p_sga = round((-abs(sga_total) / base_rec) * 100)
@@ -22319,8 +22382,10 @@ with tab2:
             linhas_dre = contas_filtradas_dre
             filtro_manual_dre_ativo = True
 
-    rec_liquida_real = get_valor_consolidado_multi(list_df_real, "3 - Receita Operacional Liquida", cols_graficos)
-    rec_liquida_orc = get_valor_consolidado_multi(list_df_orc, "3 - Receita Operacional Liquida", cols_graficos)
+    # Base da análise vertical (AV): a receita BRUTA do período, realizada e
+    # orçada -- a linha 1 da DRE vale 100% (régua única, 10/12/2026).
+    rec_bruta_av_real = get_valor_consolidado_multi(list_df_real, "1 - Receita Operacional Bruta", cols_graficos)
+    rec_bruta_av_orc = get_valor_consolidado_multi(list_df_orc, "1 - Receita Operacional Bruta", cols_graficos)
 
     # Os meses da abertura vêm de cols_kpi, que JÁ é "até o mês do filtro" nos
     # três modos de período -- mês selecionado, múltiplos meses e ano completo.
@@ -22379,8 +22444,8 @@ with tab2:
             v_orc = get_valor_consolidado_multi(list_df_orc, linha, cols_graficos)
             desvio_rs = v_real - v_orc
 
-            av_real_pct = (v_real / rec_liquida_real * 100) if rec_liquida_real != 0 else 0.0
-            av_orc_pct = (v_orc / rec_liquida_orc * 100) if rec_liquida_orc != 0 else 0.0
+            av_real_pct = (v_real / rec_bruta_av_real * 100) if rec_bruta_av_real != 0 else 0.0
+            av_orc_pct = (v_orc / rec_bruta_av_orc * 100) if rec_bruta_av_orc != 0 else 0.0
             ah_pct = (desvio_rs / abs(v_orc) * 100) if v_orc != 0 else 0.0
 
             dados_dre.append(
@@ -22445,9 +22510,9 @@ with tab2:
     if is_gerencial_dre:
         # Visão rápida e completa de custos e despesas: CMV, Despesas
         # Variáveis, Despesas Operacionais e o total dos três, cada um com
-        # % sobre a Receita Líquida e o desvio vs. orçado -- é o resumo que
+        # % sobre a Receita Bruta e o desvio vs. orçado -- é o resumo que
         # a visão Gerencial existe pra dar de cara, antes da tabela detalhada.
-        rec_liq_ger = get_valor_consolidado_multi(list_df_real, "3 - Receita Operacional Liquida", cols_graficos)
+        rec_bruta_ger = get_valor_consolidado_multi(list_df_real, "1 - Receita Operacional Bruta", cols_graficos)
 
         cmv_ger_r = abs(get_valor_consolidado_multi(list_df_real, "4 - ", cols_graficos, exato_linha_sintetica=True)) \
             or abs(get_valor_consolidado_multi(list_df_real, "4 - Custo das Vendas", cols_graficos))
@@ -22464,23 +22529,23 @@ with tab2:
         total_ger_o = cmv_ger_o + dvar_ger_o + dop_ger_o
 
         def _pct_receita(valor):
-            return (valor / rec_liq_ger * 100) if rec_liq_ger else 0.0
+            return (valor / rec_bruta_ger * 100) if rec_bruta_ger else 0.0
 
         st.markdown('<div class="section-title">💸 Resumo Gerencial — Custos e Despesas</div>', unsafe_allow_html=True)
         st.markdown(
             render_kpi_row([
                 dict(label="CMV (CUSTO DAS VENDAS)", value=formata_brl(cmv_ger_r),
                      value_color=cor_variacao(cmv_ger_o - cmv_ger_r),
-                     subtext=f"{_pct_receita(cmv_ger_r):.1f}% da receita líquida · Orçado: {formata_brl(cmv_ger_o)}", icon="📦"),
+                     subtext=f"{_pct_receita(cmv_ger_r):.1f}% da receita bruta · Orçado: {formata_brl(cmv_ger_o)}", icon="📦"),
                 dict(label="DESPESAS VARIÁVEIS", value=formata_brl(dvar_ger_r),
                      value_color=cor_variacao(dvar_ger_o - dvar_ger_r),
-                     subtext=f"{_pct_receita(dvar_ger_r):.1f}% da receita líquida · Orçado: {formata_brl(dvar_ger_o)}", icon="📉"),
+                     subtext=f"{_pct_receita(dvar_ger_r):.1f}% da receita bruta · Orçado: {formata_brl(dvar_ger_o)}", icon="📉"),
                 dict(label="DESPESAS OPERACIONAIS", value=formata_brl(dop_ger_r),
                      value_color=cor_variacao(dop_ger_o - dop_ger_r),
-                     subtext=f"{_pct_receita(dop_ger_r):.1f}% da receita líquida · Orçado: {formata_brl(dop_ger_o)}", icon="🏢"),
+                     subtext=f"{_pct_receita(dop_ger_r):.1f}% da receita bruta · Orçado: {formata_brl(dop_ger_o)}", icon="🏢"),
                 dict(label="TOTAL CUSTOS + DESPESAS", value=formata_brl(total_ger_r),
                      value_color=cor_variacao(total_ger_o - total_ger_r),
-                     subtext=f"{_pct_receita(total_ger_r):.1f}% da receita líquida · Orçado: {formata_brl(total_ger_o)}", icon="🧾"),
+                     subtext=f"{_pct_receita(total_ger_r):.1f}% da receita bruta · Orçado: {formata_brl(total_ger_o)}", icon="🧾"),
             ]),
             unsafe_allow_html=True,
         )
@@ -22548,6 +22613,11 @@ with tab2:
             "Desvio (R$)": formata_brl,
             "AH (%)": "{:.1f}%",
         }
+        # A base da análise vertical vai escrita no cabeçalho da coluna.
+        column_config_dre["AV Real (%)"] = st.column_config.Column(
+            "AV Real (%)", help="Análise vertical: % da linha sobre a receita BRUTA realizada no período.")
+        column_config_dre["AV Orçado (%)"] = st.column_config.Column(
+            "AV Orçado (%)", help="Análise vertical: % da linha sobre a receita BRUTA orçada no período.")
 
     if df_dre_final.empty:
         # Nenhuma linha sobrou pra mostrar (ex.: a visão Sintética só mostra
@@ -22948,13 +23018,13 @@ if departamento_ativo:
             # ---- Simulação "e se": quanto o EBITDA melhoraria com um corte
             # de X% nos custos do departamento (no período selecionado na
             # barra lateral) ----
-            rec_liq_impacto = get_valor_consolidado_multi(list_df_real, "3 - Receita Operacional Liquida", cols_kpi)
+            rec_bruta_impacto = get_valor_consolidado_multi(list_df_real, "1 - Receita Operacional Bruta", cols_kpi)
             ebitda_impacto = get_valor_consolidado_multi(list_df_real, "11 - EBITDA", cols_kpi)
             dept_real_impacto = abs(sum(
                 get_valor_consolidado_multi(list_df_real, l, cols_kpi, exato_linha_sintetica=True)
                 for l in linhas_departamento_raiz
             ))
-            margem_atual_impacto = (ebitda_impacto / rec_liq_impacto * 100) if rec_liq_impacto else 0.0
+            margem_atual_impacto = (ebitda_impacto / rec_bruta_impacto * 100) if rec_bruta_impacto else 0.0
 
             st.markdown('<div class="section-title">🧪 Simulação: e se o departamento cortasse custos?</div>', unsafe_allow_html=True)
             pct_corte_simulado = st.slider(
@@ -22963,7 +23033,7 @@ if departamento_ativo:
             )
             economia_simulada = dept_real_impacto * (pct_corte_simulado / 100)
             ebitda_simulado = ebitda_impacto + economia_simulada
-            margem_simulada = (ebitda_simulado / rec_liq_impacto * 100) if rec_liq_impacto else 0.0
+            margem_simulada = (ebitda_simulado / rec_bruta_impacto * 100) if rec_bruta_impacto else 0.0
 
             st.markdown(
                 render_kpi_row([
@@ -22972,7 +23042,8 @@ if departamento_ativo:
                     dict(label="EBITDA ATUAL → SIMULADO", value=f"{formata_m(ebitda_impacto)} → {formata_m(ebitda_simulado)}",
                          value_color=COLORS["text"], subtext="No período selecionado", icon="📐"),
                     dict(label="MARGEM EBITDA ATUAL → SIMULADA", value=f"{margem_atual_impacto:.1f}% → {margem_simulada:.1f}%",
-                         value_color=COLORS["positive"], subtext=f"+{margem_simulada - margem_atual_impacto:.1f} p.p. de margem", icon="📊"),
+                         value_color=COLORS["positive"],
+                         subtext=f"+{margem_simulada - margem_atual_impacto:.1f} p.p. de margem · sobre a receita bruta", icon="📊"),
                 ]),
                 unsafe_allow_html=True,
             )
@@ -23106,6 +23177,7 @@ if not departamento_ativo and tab_diag is not None:
 
         # Bases usadas pelo ponto de equilíbrio e pelo forecast.
         rec_liq_diag = get_valor_consolidado_multi(list_df_real, "3 - Receita Operacional Liquida", cols_kpi)
+        rec_bruta_diag = get_valor_consolidado_multi(list_df_real, "1 - Receita Operacional Bruta", cols_kpi)
         ebitda_diag = get_valor_consolidado_multi(list_df_real, "11 - EBITDA", cols_kpi)
 
         # Universo de linhas de custo/despesa usado pela curva ABC e pela
@@ -23130,15 +23202,23 @@ if not departamento_ativo and tab_diag is not None:
         desp_var_diag = abs(get_valor_consolidado_multi(list_df_real, "6 - Despesas Variáveis", cols_kpi))
         desp_op_diag = abs(get_valor_consolidado_multi(list_df_real, "8 - Despesas Operacionais", cols_kpi))
 
-        custos_variaveis_diag = cmv_diag + desp_var_diag
+        # Tudo sobre a RECEITA BRUTA (régua única dos percentuais, 10/12/2026).
+        # As deduções (impostos sobre a venda, devoluções) entram como custo
+        # variável: sobem e descem com a venda, como o CMV. A margem de
+        # contribuição EM REAIS é a mesma de antes (líquida menos variáveis);
+        # muda a base do percentual e, com ela, o ponto de equilíbrio, que
+        # passa a ser dito em receita bruta. A margem de segurança em % não
+        # muda: é a mesma folga, medida na outra régua.
+        deducoes_diag = max(rec_bruta_diag - rec_liq_diag, 0.0)
+        custos_variaveis_diag = deducoes_diag + cmv_diag + desp_var_diag
         custos_fixos_diag = desp_op_diag
         # Margem de contribuição = quanto sobra de cada real vendido depois
         # de pagar o que varia com a venda.
-        mc_valor_diag = rec_liq_diag - custos_variaveis_diag
-        mc_pct_diag = (mc_valor_diag / rec_liq_diag) if rec_liq_diag else 0
+        mc_valor_diag = rec_bruta_diag - custos_variaveis_diag
+        mc_pct_diag = (mc_valor_diag / rec_bruta_diag) if rec_bruta_diag else 0
         ponto_equilibrio_diag = (custos_fixos_diag / mc_pct_diag) if mc_pct_diag > 0 else 0
-        margem_seguranca_valor = rec_liq_diag - ponto_equilibrio_diag
-        margem_seguranca_pct = (margem_seguranca_valor / rec_liq_diag * 100) if rec_liq_diag else 0
+        margem_seguranca_valor = rec_bruta_diag - ponto_equilibrio_diag
+        margem_seguranca_pct = (margem_seguranca_valor / rec_bruta_diag * 100) if rec_bruta_diag else 0
         lucro_operacional_diag = mc_valor_diag - custos_fixos_diag
         meses_periodo_be = max(len(cols_kpi), 1)
 
@@ -23153,9 +23233,9 @@ if not departamento_ativo and tab_diag is not None:
             _cor_seg = COLORS["positive"] if margem_seguranca_pct > 0 else COLORS["negative"]
             _metricas_be = [
                 ("Ponto de equilíbrio", formata_brl(ponto_equilibrio_diag), COLORS["text"],
-                 f"{formata_m(ponto_equilibrio_diag / meses_periodo_be)} por mês"),
+                 f"em receita bruta · {formata_m(ponto_equilibrio_diag / meses_periodo_be)} por mês"),
                 ("Margem de contribuição", f"{mc_pct_diag * 100:.1f}%", COLORS["primary"],
-                 f"R$ {mc_pct_diag:.2f} sobram de cada R$ 1,00"),
+                 f"R$ {mc_pct_diag:.2f} sobram de cada R$ 1,00 de receita bruta"),
                 ("Margem de segurança", f"{margem_seguranca_pct:.1f}%", _cor_seg,
                  f"{formata_m(abs(margem_seguranca_valor))} de folga"),
                 ("Resultado operacional", formata_m(lucro_operacional_diag),
@@ -23189,10 +23269,10 @@ if not departamento_ativo and tab_diag is not None:
             # ---- Régua da receita: onde o dinheiro vai e onde vira lucro ----
             # Uma régua horizontal fina, com os marcos por fora do desenho.
             # Sem eixos, sem legenda flutuante, sem rótulo dentro da barra.
-            pct_var = custos_variaveis_diag / rec_liq_diag * 100 if rec_liq_diag else 0
-            pct_fix = custos_fixos_diag / rec_liq_diag * 100 if rec_liq_diag else 0
-            pct_res = max(lucro_operacional_diag, 0) / rec_liq_diag * 100 if rec_liq_diag else 0
-            pos_pe = ponto_equilibrio_diag / rec_liq_diag * 100 if rec_liq_diag else 0
+            pct_var = custos_variaveis_diag / rec_bruta_diag * 100 if rec_bruta_diag else 0
+            pct_fix = custos_fixos_diag / rec_bruta_diag * 100 if rec_bruta_diag else 0
+            pct_res = max(lucro_operacional_diag, 0) / rec_bruta_diag * 100 if rec_bruta_diag else 0
+            pos_pe = ponto_equilibrio_diag / rec_bruta_diag * 100 if rec_bruta_diag else 0
 
             st.markdown(
                 html_compacto(f"""
@@ -23230,8 +23310,8 @@ if not departamento_ativo and tab_diag is not None:
                     <div style="display:flex; justify-content:space-between; margin-top:7px;
                                 font-size:11px; color:{COLORS['text_muted']};">
                         <span>R$ 0</span>
-                        <span>receita realizada <b style="color:{COLORS['text']};">
-                            {formata_m(rec_liq_diag)}</b></span>
+                        <span>receita bruta realizada <b style="color:{COLORS['text']};">
+                            {formata_m(rec_bruta_diag)}</b></span>
                     </div>
                     <!-- legenda: cada item num bloco próprio, com respiro -->
                     <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:16px;">
@@ -23239,11 +23319,11 @@ if not departamento_ativo and tab_diag is not None:
                                     border:1px solid {COLORS['border']};
                                     border-left:3px solid {COLORS['negative']};
                                     border-radius:6px; padding:9px 13px;">
-                            <div style="font-size:11px; color:{COLORS['text_muted']};">Custos variáveis</div>
+                            <div style="font-size:11px; color:{COLORS['text_muted']};">Custos variáveis e deduções</div>
                             <div style="font-size:15px; font-weight:700; color:{COLORS['text']}; margin-top:2px;">
                                 {formata_m(custos_variaveis_diag)}
                                 <span style="font-size:11.5px; font-weight:500;
-                                             color:{COLORS['text_muted']};"> · {pct_var:.0f}% da receita</span>
+                                             color:{COLORS['text_muted']};"> · {pct_var:.0f}% da receita bruta</span>
                             </div>
                         </div>
                         <div style="flex:1; min-width:190px; background:{COLORS['surface']};
@@ -23254,7 +23334,7 @@ if not departamento_ativo and tab_diag is not None:
                             <div style="font-size:15px; font-weight:700; color:{COLORS['text']}; margin-top:2px;">
                                 {formata_m(custos_fixos_diag)}
                                 <span style="font-size:11.5px; font-weight:500;
-                                             color:{COLORS['text_muted']};"> · {pct_fix:.0f}% da receita</span>
+                                             color:{COLORS['text_muted']};"> · {pct_fix:.0f}% da receita bruta</span>
                             </div>
                         </div>
                         <div style="flex:1; min-width:190px; background:{COLORS['surface']};
@@ -23265,7 +23345,7 @@ if not departamento_ativo and tab_diag is not None:
                             <div style="font-size:15px; font-weight:700; color:{COLORS['text']}; margin-top:2px;">
                                 {formata_m(lucro_operacional_diag)}
                                 <span style="font-size:11.5px; font-weight:500;
-                                             color:{COLORS['text_muted']};"> · {pct_res:.0f}% da receita</span>
+                                             color:{COLORS['text_muted']};"> · {pct_res:.0f}% da receita bruta</span>
                             </div>
                         </div>
                     </div>
@@ -23278,7 +23358,7 @@ if not departamento_ativo and tab_diag is not None:
             _b_ini = f'<b style="color:{_cor_seg};">'
             if margem_seguranca_pct > 0:
                 _texto_conclusao_html = (
-                    f"A receita pode cair até {_b_ini}"
+                    f"A receita bruta pode cair até {_b_ini}"
                     f"{formata_brl(margem_seguranca_valor).replace('$', '&#36;')}</b> "
                     f"({margem_seguranca_pct:.1f}%) antes da operação entrar em prejuízo."
                 )
@@ -23286,7 +23366,7 @@ if not departamento_ativo and tab_diag is not None:
                 _texto_conclusao_html = (
                     f"Faltam {_b_ini}"
                     f"{formata_brl(abs(margem_seguranca_valor)).replace('$', '&#36;')}</b> "
-                    "de receita para cobrir os custos do período."
+                    "de receita bruta para cobrir os custos do período."
                 )
             st.markdown(
                 html_compacto(f"""
@@ -23771,6 +23851,7 @@ que ainda não entrou.
             colunas_ano_fc, _hoje_dados_fc, meses_base=meses_base_fc, deltas_por_mes=_deltas_fc,
         )
         fc_receita, fc_ebitda, fc_margem = fc["receita"], fc["ebitda"], fc["margem"]
+        fc_bruta = fc["receita_bruta"]                 # base da margem prevista
         meses_fechados_fc = len(fc["fechados"])
         meses_projetados_fc = fc["meses_projetados"]
         _aberto_txt = (f"{_nome_mes_fc.get(fc['aberto'], fc['aberto']).capitalize()} em aberto · "
@@ -23796,7 +23877,8 @@ que ainda não entrou.
                      cor_variacao(fc_ebitda["desvio"]),
                      f"{fc_ebitda['pct']:.0f}% do orçado do ano"),
                     ("EBITDA % previsto · fechamento do ano", _pct_txt_fc(fc_margem["forecast"]), _cor_margem_fc,
-                     f"orçado {_pct_txt_fc(fc_margem['orcado'])} · lançado até agora {_pct_txt_fc(fc_margem['lancado'])}"),
+                     f"sobre a receita bruta · orçado {_pct_txt_fc(fc_margem['orcado'])} · "
+                     f"lançado até agora {_pct_txt_fc(fc_margem['lancado'])}"),
                     ("Desvio projetado", formata_valor_curto(fc_ebitda["desvio"]),
                      cor_variacao(fc_ebitda["desvio"]),
                      "forecast do ano − orçado do ano"),
@@ -23818,7 +23900,8 @@ que ainda não entrou.
                         f'white-space:nowrap;">{texto}</td>')
 
             _linhas_fc_html = []
-            for rotulo_fc, item_fc in (("Receita Líquida", fc_receita), ("EBITDA", fc_ebitda)):
+            for rotulo_fc, item_fc in (("Receita Bruta", fc_bruta), ("Receita Líquida", fc_receita),
+                                       ("EBITDA", fc_ebitda)):
                 _celulas = []
                 for chave in _chaves_fc:
                     v = item_fc[chave]
@@ -23858,7 +23941,7 @@ que ainda não entrou.
             _linhas_fc_html.append(
                 f'<tr style="border-top:1px solid {COLORS["border"]};">'
                 f'<td style="font-size:12.5px; font-weight:600; color:{COLORS["text"]}; '
-                f'padding:12px 0; white-space:nowrap;">Margem EBITDA (%) — prevista</td>'
+                f'padding:12px 0; white-space:nowrap;">Margem EBITDA (%) — EBITDA ÷ receita bruta</td>'
                 + "".join(_celulas_margem)
                 + f'<td style="text-align:right; color:{COLORS["text_muted"]}; padding:12px 0 12px 22px;">—</td></tr>'
             )
@@ -23897,7 +23980,7 @@ que ainda não entrou.
             if fc["aberto"]:
                 _legenda_fc.append(
                     f"Mês em aberto ({_nome_mes_fc.get(fc['aberto'], fc['aberto']).lower()}): receita no ritmo dos "
-                    f"{fc['dias_decorridos']} dias lançados; EBITDA na margem média da base "
+                    f"{fc['dias_decorridos']} dias lançados; EBITDA na margem média da base sobre a receita bruta "
                     f"({_pct_txt_fc(fc['margem_base'])}), porque ICMS e folha só chegam no fechamento.")
             st.caption(" ".join(_legenda_fc))
 
@@ -24295,7 +24378,8 @@ if not departamento_ativo:
         )
         st.caption(
             "Escolha uma linha da DRE e aplique uma variação percentual para ver o impacto direto no "
-            "EBITDA (e na Receita Líquida, se a linha escolhida fizer parte dela). Se outras linhas devem "
+            "EBITDA e na margem, que é sobre a receita bruta (se a linha escolhida for a receita, a bruta "
+            "varia no mesmo percentual). Se outras linhas devem "
             "se mover junto (ex.: um custo variável que sobe quando as vendas sobem), marque-as em "
             "\"Linhas dependentes\" -- elas recebem a MESMA variação percentual da linha principal."
         )
@@ -24351,11 +24435,15 @@ if not departamento_ativo:
         ebitda_original_stress = _valor_linha_stress("11 - EBITDA")
         ebitda_novo_stress = ebitda_original_stress + delta_total_ebitda
 
-        rec_liq_original_stress = _valor_linha_stress("3 - Receita Operacional Liquida")
-        rec_liq_novo_stress = rec_liq_original_stress + delta_total_receita
+        # Margem sobre a RECEITA BRUTA (régua única dos percentuais). Quando a
+        # receita entra no cenário -- a bruta ou a líquida, como linha principal
+        # ou dependente --, a bruta varia no mesmo percentual: é a mesma venda.
+        rec_bruta_original_stress = _valor_linha_stress("1 - Receita Operacional Bruta")
+        rec_bruta_novo_stress = rec_bruta_original_stress * (
+            (1 + pct_estresse_linha / 100.0) if delta_total_receita else 1.0)
 
-        margem_original_stress = (ebitda_original_stress / rec_liq_original_stress * 100) if rec_liq_original_stress else 0
-        margem_nova_stress = (ebitda_novo_stress / rec_liq_novo_stress * 100) if rec_liq_novo_stress else 0
+        margem_original_stress = (ebitda_original_stress / rec_bruta_original_stress * 100) if rec_bruta_original_stress else 0
+        margem_nova_stress = (ebitda_novo_stress / rec_bruta_novo_stress * 100) if rec_bruta_novo_stress else 0
 
         st.markdown("<br>", unsafe_allow_html=True)
         st.markdown(
@@ -24369,7 +24457,7 @@ if not departamento_ativo:
                      subtext=f"Original: {formata_brl(ebitda_original_stress)} · Delta: {formata_brl(delta_total_ebitda)}", icon="💹"),
                 dict(label="Margem EBITDA — Impacto do Cenário", value=f"{margem_nova_stress:.1f}%",
                      value_color=cor_variacao(margem_nova_stress - margem_original_stress),
-                     subtext=f"Original: {margem_original_stress:.1f}%", icon="📊"),
+                     subtext=f"Original: {margem_original_stress:.1f}% · sobre a receita bruta", icon="📊"),
             ]),
             unsafe_allow_html=True,
         )
@@ -25170,18 +25258,18 @@ if tab_orc is not None:
             _t = _cer["total"]
             _fmt_pct_cer = lambda v: ("—" if v is None else f"{v:.2f}%".replace(".", ","))
             _cor_pct_cer = COLORS["primary"]
-            if _t["pct_liquida"] is not None and _t["pct_orc"] is not None:
-                _cor_pct_cer = COLORS["negative"] if _t["pct_liquida"] > _t["pct_orc"] + 0.05 else COLORS["positive"]
+            if _t["pct_bruta"] is not None and _t["pct_orc"] is not None:
+                _cor_pct_cer = COLORS["negative"] if _t["pct_bruta"] > _t["pct_orc"] + 0.05 else COLORS["positive"]
             _nome_total_cer = {"17": "17 - Resultado Gerencial", "15": "15 - Resultado antes do imposto", "11": "11 - EBITDA"}.get(
                 _t["linha_total"], "total")
             st.markdown(render_kpi_row([
                 dict(label="CUSTO TOTAL DO ESCRITÓRIO", value=formata_valor_curto(_t["custo"]), value_color=COLORS["negative"],
                      subtext=f"total da aba ESCRIT MATRIZ (linha {_nome_total_cer}) · orçado {formata_valor_curto(_t['custo_orc'])}",
                      icon="🏢"),
-                dict(label="RECEITA DO GRUPO (21 UNIDADES)", value=formata_valor_curto(_t["receita_liquida"]), value_color=COLORS["positive"],
-                     subtext=f"receita líquida · bruta {formata_valor_curto(_t['receita_bruta'])}", icon="💵"),
-                dict(label="ESCRITÓRIO ÷ RECEITA", value=_fmt_pct_cer(_t["pct_liquida"]), value_color=_cor_pct_cer,
-                     subtext=f"da receita líquida · {_fmt_pct_cer(_t['pct_bruta'])} da bruta · orçado {_fmt_pct_cer(_t['pct_orc'])}",
+                dict(label="RECEITA DO GRUPO (21 UNIDADES)", value=formata_valor_curto(_t["receita_bruta"]), value_color=COLORS["positive"],
+                     subtext=f"receita bruta · líquida {formata_valor_curto(_t['receita_liquida'])}", icon="💵"),
+                dict(label="ESCRITÓRIO ÷ RECEITA", value=_fmt_pct_cer(_t["pct_bruta"]), value_color=_cor_pct_cer,
+                     subtext=f"da receita bruta · orçado {_fmt_pct_cer(_t['pct_orc'])}",
                      icon="📐"),
                 dict(label="DO TOTAL, DESPESAS OPERACIONAIS (8)", value=formata_valor_curto(_t["grupo_8"]), value_color=COLORS["warning"],
                      subtext=f"o resto ({formata_valor_curto(_t['fora_do_8'])}) é financeiro, depreciação, impostos e outros", icon="📎"),
@@ -25189,8 +25277,8 @@ if tab_orc is not None:
             st.caption(
                 f"Período: **{label_periodo_kpi}**. O custo do escritório é o **total da aba ESCRIT MATRIZ 6037** — a última linha "
                 "da DRE dela, que soma tudo que está lançado lá (inclusive o que estiver do grupo 1 ao 7 por engano, apontado na seção "
-                "acima). A receita é a do **DRE CONSOLIDADO**, as 21 unidades, qualquer que seja a visão escolhida na barra lateral. "
-                "O % orçado é o que o orçamento previa para a mesma relação."
+                "acima). A receita é a **bruta** do **DRE CONSOLIDADO**, as 21 unidades, qualquer que seja a visão escolhida na barra lateral. "
+                "O % orçado é o que o orçamento previa para a mesma relação (custo orçado sobre a receita bruta orçada)."
                 + (f" {_aviso_cer}" if _aviso_cer else "")
             )
             _c_mes, _c_sub = st.columns([3, 2])
@@ -25198,9 +25286,9 @@ if tab_orc is not None:
                 st.markdown("**Mês a mês**")
                 _tab_mes = pd.DataFrame([{
                     "Mês": b["mes"],
-                    "Receita líquida do grupo": formata_brl(b["receita_liquida"]),
+                    "Receita bruta do grupo": formata_brl(b["receita_bruta"]),
                     "Custo do escritório": formata_brl(b["custo"]),
-                    "% da receita": _fmt_pct_cer(b["pct_liquida"]),
+                    "% da receita": _fmt_pct_cer(b["pct_bruta"]),
                     "% orçado": _fmt_pct_cer(b["pct_orc"]),
                 } for b in _cer["por_mes"]])
                 mostrar_tabela(_tab_mes, hide_index=True, width="stretch", height=38 + 35 * (len(_tab_mes) + 1))

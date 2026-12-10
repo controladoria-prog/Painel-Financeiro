@@ -110,11 +110,15 @@ def causas_do_gap(fatos, modo, ns=None):
     fech = fatos.get("fechado") or {}
     eb_r, eb_o = fech.get("ebitda_real", fatos.get("ebitda_real", 0)), fech.get("ebitda_orc", fatos.get("ebitda_orc", 0))
     rec_r, rec_o = fech.get("rec_real", fatos.get("rec_real", 0)), fech.get("rec_orc", fatos.get("rec_orc", 0))
+    # Margem orçada e efeito da receita sobre a receita BRUTA, como na
+    # narrativa do painel (régua única dos percentuais, 10/12/2026).
+    bru_r = fech.get("rec_bruta_real", fatos.get("rec_bruta_real", 0))
+    bru_o = fech.get("rec_bruta_orc", fatos.get("rec_bruta_orc", 0))
     gap = (eb_r or 0) - (eb_o or 0)
     efeito = f"EBITDA {fmt(eb_r or 0)} contra {fmt(eb_o or 0)} orçados: {'+' if gap >= 0 else '−'}{fmt(abs(gap))}"
-    if rec_o and eb_o:
-        margem_orc = eb_o / rec_o
-        efeito_rec = ((rec_r or 0) - rec_o) * margem_orc
+    if rec_o and eb_o and bru_o:
+        margem_orc = eb_o / bru_o
+        efeito_rec = ((bru_r or 0) - bru_o) * margem_orc
         efeito_custo = gap - efeito_rec
         cat["Receita"] = [f"Receita {fmt(rec_r or 0)} vs {fmt(rec_o)} orçados ({pct(abs((rec_r or 0) / rec_o - 1) * 100)}% "
                           f"{'abaixo' if (rec_r or 0) < rec_o else 'acima'})",
@@ -254,13 +258,14 @@ def _slide_5_porques(apresentacao, em_branco, fatos, modo, dia, ns=None):
     else:
         fech = fatos.get("fechado") or {}
         eb_r, eb_o = fech.get("ebitda_real", 0), fech.get("ebitda_orc", 0)
-        rec_r, rec_o = fech.get("rec_real", 0), fech.get("rec_orc", 0)
+        bru_r, bru_o = fech.get("rec_bruta_real", 0), fech.get("rec_bruta_orc", 0)
         gap = (eb_r or 0) - (eb_o or 0)
         passos.append(("Por que o EBITDA ficou fora do orçado?",
                        f"{fmt(eb_r or 0)} contra {fmt(eb_o or 0)} orçados: {'+' if gap >= 0 else '−'}{fmt(abs(gap))} nos meses fechados."))
-        if rec_o and eb_o:
-            margem_orc = eb_o / rec_o
-            ef_rec = ((rec_r or 0) - rec_o) * margem_orc
+        if bru_o and eb_o:
+            # Sobre a receita BRUTA, a mesma margem orçada da narrativa do painel.
+            margem_orc = eb_o / bru_o
+            ef_rec = ((bru_r or 0) - bru_o) * margem_orc
             ef_custo = gap - ef_rec
             passos.append(("Por que? (de onde vem o gap)",
                            f"A receita {'menor' if ef_rec < 0 else 'maior'} explica {fmt(abs(ef_rec))} na margem orçada de "
@@ -358,11 +363,12 @@ def montar_board_pack(fatos, itens, series, hoje, ns=None, modo="consolidado"):
         var = (fatos["ebitda_real"] / fatos["ebitda_orc"] - 1) * 100 if fatos.get("ebitda_orc") else None
         cartoes.append(("EBITDA", fmt(fatos["ebitda_real"]),
                         f"{'▲' if var >= 0 else '▼'} {pct(abs(var))}% vs orçado" if var is not None else ""))
-    if fatos.get("rec_real"):
-        margem = fatos["ebitda_real"] / fatos["rec_real"] * 100
+    if fatos.get("rec_bruta_real"):
+        # EBITDA ÷ receita BRUTA: a mesma conta do cartão da Visão Geral.
+        margem = fatos["ebitda_real"] / fatos["rec_bruta_real"] * 100
         sub = (f"fecha em {pct(fatos['margem_proj'])}% com os lançamentos pendentes"
-               if fatos.get("margem_proj") is not None else "realizada no período")
-        cartoes.append(("Margem EBITDA", f"{pct(margem)}%", sub))
+               if fatos.get("margem_proj") is not None else "sobre a receita bruta · realizada no período")
+        cartoes.append(("Margem EBITDA s/ rec. bruta", f"{pct(margem)}%", sub))
     r = fatos.get("ritmo")
     if r:
         cartoes.append((f"Ritmo de {str(r['mes']).capitalize()}", f"{r['pct']:.0f}%",

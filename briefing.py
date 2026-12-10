@@ -193,9 +193,11 @@ def montar_briefing(ns, hoje=None, aba=None, url_orc=None, url_real=None, url_fe
             d_rec, d_eb, pendencias = ns["_deltas_pendentes_do_fechamento"](
                 df_fech, cols_kpi, meses_cols, (hoje.year, hoje.month),
                 lambda linha, col: gv(list_df_real, linha, [col]))
+            # Margem sobre a receita BRUTA, a régua única dos percentuais do
+            # painel (10/12/2026): o pendente derruba o EBITDA, não a bruta.
             margem_proj = ns["projetar_margem_fechamento"](
-                valor("real", "3 - Receita Operacional Liquida", cols_kpi),
-                valor("real", "11 - EBITDA", cols_kpi), d_rec, d_eb)
+                valor("real", "1 - Receita Operacional Bruta", cols_kpi),
+                valor("real", "11 - EBITDA", cols_kpi), d_eb)
 
     col_corrente = f"{hoje.month:02d}/{hoje.year}"
     nome_corrente = next((n for n, c in m_map.items() if c == col_corrente), col_corrente)
@@ -736,14 +738,15 @@ def montar_email(itens, fatos, hoje, link_painel="", ns=None, logo_src="",
     if fatos.get("ebitda_real") is not None:
         sub, cor = _delta(fatos["ebitda_real"], fatos.get("ebitda_orc"))
         cartoes.append(_cartao_kpi("EBITDA YTD", fmt(fatos["ebitda_real"]), sub, cor, cor))
-    if fatos.get("rec_real"):
-        margem = fatos["ebitda_real"] / fatos["rec_real"] * 100
+    if fatos.get("rec_bruta_real"):
+        # EBITDA ÷ receita BRUTA: a mesma conta do cartão da Visão Geral.
+        margem = fatos["ebitda_real"] / fatos["rec_bruta_real"] * 100
         if fatos.get("margem_proj") is not None:
             sub, cor = (f"fecha em <b>{pct(fatos['margem_proj'])}%</b> com os lançamentos pendentes",
                         CORES["alerta"])
         else:
-            sub, cor = "realizada no período", CORES["apagado"]
-        cartoes.append(_cartao_kpi("Margem EBITDA", f"{pct(margem)}%", sub, CORES["marca"], cor))
+            sub, cor = "sobre a receita bruta · realizada no período", CORES["apagado"]
+        cartoes.append(_cartao_kpi("Margem EBITDA s/ rec. bruta", f"{pct(margem)}%", sub, CORES["marca"], cor))
     if r:
         cor_r = (CORES["positivo"] if r["pct"] >= 100 else
                  CORES["alerta"] if r["pct"] >= 90 else CORES["negativo"])

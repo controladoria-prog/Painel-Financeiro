@@ -771,7 +771,7 @@ class TesteGerenciaComercial(unittest.TestCase):
              "cor_variacao", "formata_brl", "formata_valor_curto", "faixa_metricas_html",
              "html_compacto", "_total_dre", "_tabela_departamento", "_painel_dept_comercial",
              "_numero_linha_dre", "_linha_pertence_ao_grupo", "_linhas_raiz_do_conjunto"],
-            ["COLORS", "FONTE_MONO", "LINHA_RECEITA_LIQUIDA", "LINHA_DESPESAS_VARIAVEIS",
+            ["COLORS", "FONTE_MONO", "LINHA_RECEITA_DOS_PERCENTUAIS", "LINHA_DESPESAS_VARIAVEIS",
              "MODELOS_RELATORIO"],
             extras={"st": type("st", (), {
                 "markdown": staticmethod(lambda *a, **k: None),
@@ -888,7 +888,7 @@ class TesteGerenciaComercial(unittest.TestCase):
              "_linha_pertence_ao_grupo", "_linhas_raiz_do_conjunto", "cor_valor",
              "cor_variacao", "formata_brl", "formata_valor_curto", "faixa_metricas_html",
              "html_compacto", "_total_dre", "_tabela_departamento", "_painel_dept_comercial"],
-            ["COLORS", "FONTE_MONO", "LINHA_RECEITA_LIQUIDA", "LINHA_DESPESAS_VARIAVEIS",
+            ["COLORS", "FONTE_MONO", "LINHA_RECEITA_DOS_PERCENTUAIS", "LINHA_DESPESAS_VARIAVEIS",
              "MODELOS_RELATORIO"],
             extras={"st": type("st", (), {
                 "markdown": staticmethod(lambda *a, **k: None),
@@ -6015,8 +6015,10 @@ class TestePainelTV(unittest.TestCase):
         # a divisao e.
         self.assertIn("(_v / total * 100) if total else 0", corpo,
                       "sumiu o % que a parcela representa do custo")
-        self.assertIn("(_v / rec_liq * 100) if rec_liq else 0", corpo,
-                      "sumiu o % que a parcela representa da receita")
+        self.assertIn("(_v / rec_bru * 100) if rec_bru else 0", corpo,
+                      "sumiu o % que a parcela representa da receita BRUTA (a mesma que o cartao mostra)")
+        self.assertIn("(total / rec_bru * 100) if rec_bru else 0", corpo)
+        self.assertNotIn("rec_liq", corpo, "o cartao mostrava a bruta e dividia pela liquida (10/12/2026)")
         self.assertIn("Total de saídas", corpo)
 
     def test_o_cartao_e_um_so_para_mes_e_periodo_v2(self):
@@ -6696,7 +6698,7 @@ class TesteTelaDaRamificacao(unittest.TestCase):
         # Ancora no GRAFICO DA EVOLUCAO, e nao no primeiro "fig, height=" do
         # arquivo -- esse cai na assinatura de estilo_grafico, cujo padrao e
         # 400 e passaria por qualquer faixa.
-        i = FONTE.index('name="% da receita", x=rot_mes')
+        i = FONTE.index('name="% da receita bruta", x=rot_mes')
         j = FONTE.index("estilo_grafico(", i)
         altura = int(re.search(r"height=(\d+)", FONTE[j:j + 120]).group(1))
         self.assertGreaterEqual(altura, 320, "voltou a sobrar vao ao lado do ranque")
@@ -6826,7 +6828,8 @@ class TesteTelaDaRamificacao(unittest.TestCase):
         self.assertIn("total_real * 0.8", corpo)
         # A linha do % no eixo da direita: so o valor absoluto subindo nao diz
         # nada num mes que vendeu mais.
-        self.assertIn('name="% da receita"', corpo)
+        self.assertIn('name="% da receita bruta"', corpo)
+        self.assertIn('list_df_real, "1 - Receita Operacional Bruta", [c])) for c in cols_mes]', corpo, "o peso do mes e sobre a bruta")
 
     def test_a_tela_de_despesas_foi_enxugada(self):
         """Dois blocos saíram: o mapa de calor de subgrupo por mes e a lista de
@@ -7654,6 +7657,9 @@ class TesteNarrativaChanceESimulador(unittest.TestCase):
         por_mes("orc", self.LINHAS[0], [100, 110, 120])
         por_mes("real", self.LINHAS[1], [20, 20, 0])
         por_mes("orc", self.LINHAS[1], [25, 25, 30])
+        # A receita BRUTA (base da margem desde 10/12/2026) = liquida x 1,25.
+        por_mes("real", "1 - Receita Operacional Bruta", [125, 125, 3.75])
+        por_mes("orc", "1 - Receita Operacional Bruta", [125, 137.5, 150])
         por_mes("real", "6.24 - Esforços de Marketing", [10, 10, 0])
         por_mes("orc", "6.24 - Esforços de Marketing", [8, 8, 8])
         por_mes("real", "8.3 - Pessoal", [30, 0, 0])          # folha de agosto nao lancada
@@ -7676,6 +7682,9 @@ class TesteNarrativaChanceESimulador(unittest.TestCase):
         self.assertEqual(f["mes_corrente"]["rec_orc"], 120)
         self.assertEqual((f["fechado"]["rec_real"], f["fechado"]["rec_orc"]), (200, 210))
         self.assertEqual((f["fechado"]["ebitda_real"], f["fechado"]["ebitda_orc"]), (40, 50))
+        # A bruta viaja junto, no periodo e na base fechada: e o denominador da margem.
+        self.assertEqual((f["fechado"]["rec_bruta_real"], f["fechado"]["rec_bruta_orc"]), (250, 262.5))
+        self.assertEqual((f["rec_bruta_real"], f["rec_bruta_orc"]), (253.75, 412.5))
         self.assertEqual(f["estouros"][0]["conta"], "Esforços de Marketing")
         self.assertAlmostEqual(f["estouros"][0]["desvio"], 4.0)
         self.assertEqual([x["conta"] for x in f["folgas"]], ["Taxa de Ocupação"])
@@ -7704,11 +7713,17 @@ class TesteNarrativaChanceESimulador(unittest.TestCase):
         self.assertIn("com 1 dia lançado", por["Receita"]["texto"])
         self.assertIn("<b>4,8% abaixo</b>", por["Receita"]["texto"])
         self.assertEqual(por["Receita"]["tom"], "negativo")
-        # EBITDA: 20% abaixo; a receita menor explica R$ 2 (margem orcada 23,8%), custos pesam R$ 8.
+        # EBITDA: 20% abaixo. Margem orcada sobre a receita BRUTA: 50 / 262,5 = 19,0%;
+        # a bruta 12,5 menor explica R$ 2 e os custos pesam R$ 8. Margem real: 40 / 250 = 16,0%.
         self.assertIn("20,0% abaixo do orçado", por["EBITDA"]["texto"])
-        self.assertIn("a receita menor explica R$ 2 (na margem orçada de 23,8%)", por["EBITDA"]["texto"])
+        self.assertIn("a receita menor explica R$ 2 (na margem orçada de 19,0%)", por["EBITDA"]["texto"])
         self.assertIn("custos e despesas acima do orçado pesam R$ 8", por["EBITDA"]["texto"])
-        self.assertIn("Margem de <b>20,0%</b>", por["EBITDA"]["texto"])
+        self.assertIn("Margem de <b>16,0%</b> sobre a receita bruta", por["EBITDA"]["texto"])
+        self.assertNotIn("20,0%</b> sobre", por["EBITDA"]["texto"], "40 / 200 era a margem sobre a liquida")
+        # Fatos sem a bruta (montados a mao, antigos): a frase da margem some -- nao divide pela base errada.
+        sem_bruta = self.ns["montar_narrativa_executiva"]({"rec_real": 200.0, "rec_orc": 210.0, "ebitda_real": 40.0, "ebitda_orc": 50.0})
+        texto_sem = {i["rotulo"]: i["texto"] for i in sem_bruta}["EBITDA"]
+        self.assertNotIn("Margem de", texto_sem); self.assertNotIn("margem orçada", texto_sem)
         self.assertIn("fechar em <b>18,5%</b>", por["EBITDA"]["texto"])
         self.assertIn("Setembro corre a <b>70%</b>", por["Ritmo"]["texto"])
         self.assertIn("<b>2%</b>", por["Ritmo"]["texto"])
@@ -7740,20 +7755,27 @@ class TesteNarrativaChanceESimulador(unittest.TestCase):
             self.assertTrue(0.01 <= valor <= 0.99, "chance nunca vira certeza absoluta")
 
     def test_a_projecao_da_margem_desconta_o_pendente(self):
+        # 10/12/2026: sobre a receita BRUTA. O pendente (ICMS, folha) derruba o
+        # EBITDA; a bruta nao muda -- o ICMS e deducao, entra depois dela.
         pr = self.ns["projetar_margem_fechamento"]
-        self.assertAlmostEqual(pr(100.0, 20.0, 5.0, 8.0), 12.0 / 95.0 * 100)
-        self.assertIsNone(pr(100.0, 20.0, 0.0, 0.0), "sem pendencia nao ha projecao")
-        self.assertIsNone(pr(4.0, 2.0, 5.0, 6.0), "receita projetada negativa nao presta")
+        self.assertAlmostEqual(pr(125.0, 20.0, 8.0), 12.0 / 125.0 * 100)
+        self.assertIsNone(pr(125.0, 20.0, 0.0), "sem pendencia nao ha projecao")
+        self.assertIsNone(pr(0.0, 2.0, 6.0), "sem receita bruta nao ha margem")
+        self.assertIsNone(pr(-4.0, 2.0, 6.0))
+        import inspect as _inspect
+        self.assertEqual(list(_inspect.signature(pr).parameters), ["rec_bruta", "ebitda", "delta_ebitda"])
 
     def test_o_simulador_decompoe_por_alavanca_e_responde_em_receita(self):
         s = self.ns["simular_ebitda"]
-        base = {"rec_liq": 1000.0, "cmv": -400.0, "desp_var": 150.0, "pessoal": 150.0,
+        base = {"rec_liq": 1000.0, "rec_bruta": 1250.0, "cmv": -400.0, "desp_var": 150.0, "pessoal": 150.0,
                 "marketing": 50.0, "ocupacao": 80.0, "ebitda": 220.0,
                 "variaveis_com_controle": 50.0}   # o marketing mora nas variaveis
         neutro = s(base, {})
         self.assertAlmostEqual(neutro["ebitda"], 220.0)
-        self.assertAlmostEqual(neutro["margem"], 22.0)
+        self.assertAlmostEqual(neutro["margem"], 17.6, msg="220 / 1.250: a margem e sobre a receita BRUTA")
         r = s(base, {"rec": 10})
+        self.assertAlmostEqual(r["receita_bruta"], 1375.0, msg="a bruta anda com o controle da receita")
+        self.assertAlmostEqual(r["margem"], 270.0 / 1375.0 * 100)
         # +100 de receita, -40 de CMV (negativo na planilha, magnitude aqui),
         # -10 das variaveis PURAS (150 menos os 50 do marketing).
         self.assertAlmostEqual(r["ebitda"], 270.0)
@@ -7923,6 +7945,7 @@ class TesteBriefingPorEmail(unittest.TestCase):
 
     def test_o_email_traz_kpis_narrativa_e_link(self):
         fatos = {"periodo": "Acumulado YTD até SETEMBRO", "rec_real": 81.2e6, "rec_orc": 103.9e6,
+                 "rec_bruta_real": 96.5e6, "rec_bruta_orc": 123.0e6,
                  "ebitda_real": 19.3e6, "ebitda_orc": 24.3e6, "margem_proj": 22.3,
                  "ritmo": {"mes": "SETEMBRO", "pct": 70.0, "dia": 1, "dias": 30, "chance": 0.02}}
         itens = [{"rotulo": "Receita", "texto": "Teste com <b>negrito</b>.", "tom": "negativo"}]
@@ -7932,6 +7955,8 @@ class TesteBriefingPorEmail(unittest.TestCase):
         self.assertIn("sexta-feira, 04/09/2026", html)
         self.assertIn("R$ 81,2M", html)
         self.assertIn("fecha em <b>22,3%</b>", html)
+        # A margem do e-mail e a do painel: EBITDA / receita BRUTA = 19,3 / 96,5 = 20,0% (sobre a liquida daria 23,8%).
+        self.assertIn("Margem EBITDA s/ rec. bruta", html); self.assertIn("20,0%", html); self.assertNotIn("23,8%", html)
         self.assertIn("chance de bater a meta: <b>2%</b>", html)
         # Semaforo pela base fechada do EBITDA (aqui, -20,6%), logo por CID e
         # assunto que ja conta a historia sem abrir o e-mail.
@@ -8246,8 +8271,9 @@ class TesteCustoDoEscritorio(unittest.TestCase):
         self.assertAlmostEqual(t["fora_do_8"], 52_000.0)
         self.assertAlmostEqual(t["receita_liquida"], 18_000_000.0)
         self.assertAlmostEqual(t["receita_bruta"], 21_600_000.0)
-        self.assertAlmostEqual(t["pct_liquida"], 952_000.0 / 18_000_000.0 * 100, places=6)
         self.assertAlmostEqual(t["pct_bruta"], 952_000.0 / 21_600_000.0 * 100, places=6)
+        self.assertNotIn("pct_liquida", t, "o % sobre a liquida saiu: a regua e a receita bruta (10/12/2026)")
+        self.assertEqual(t["receita_bruta_orc"], 0.0)
         # Sem orcado nao ha % orcado -- e nao 0%.
         self.assertIsNone(t["pct_orc"])
         self.assertEqual(t["custo_orc"], 0.0)
@@ -8264,10 +8290,12 @@ class TesteCustoDoEscritorio(unittest.TestCase):
         r = self.ns["custo_do_escritorio_sobre_receita"](self._escritorio(), self._escritorio(), [self._grupo()], [self._grupo(0.5)],
                                                           ["08/2026", "09/2026"])
         meses = {b["mes"]: b for b in r["por_mes"]}
-        self.assertAlmostEqual(meses["08/2026"]["pct_liquida"], 4.25)
-        self.assertAlmostEqual(meses["09/2026"]["pct_liquida"], 6.5875)
-        # Orcado: mesmo custo sobre metade da receita = o dobro do %.
-        self.assertAlmostEqual(meses["08/2026"]["pct_orc"], 8.5)
+        self.assertAlmostEqual(meses["08/2026"]["pct_bruta"], 425_000.0 / 12_000_000.0 * 100)
+        self.assertAlmostEqual(meses["09/2026"]["pct_bruta"], 527_000.0 / 9_600_000.0 * 100)
+        # Orcado: mesmo custo sobre metade da receita BRUTA orcada = o dobro do %.
+        self.assertAlmostEqual(meses["08/2026"]["pct_orc"], 425_000.0 / 6_000_000.0 * 100)
+        self.assertAlmostEqual(meses["08/2026"]["pct_orc"], 2 * meses["08/2026"]["pct_bruta"])
+        self.assertAlmostEqual(r["subgrupos"][0]["pct_da_receita"], 650_000.0 / 21_600_000.0 * 100, places=6)
         # Onde esta: subgrupos do 8 do maior para o menor, e por ultimo o que fica fora do 8.
         self.assertEqual([s_["numero"] for s_ in r["subgrupos"]], ["8.3", "8.4", ""])
         self.assertAlmostEqual(r["subgrupos"][0]["valor"], 650_000.0)
@@ -8280,8 +8308,8 @@ class TesteCustoDoEscritorio(unittest.TestCase):
     def test_receita_zero_nao_vira_divisao_por_zero(self):
         vazio = pd.DataFrame({"Nome": ["3 - Receita Operacional Liquida"], "08/2026": [0.0]})
         r = self.ns["custo_do_escritorio_sobre_receita"](self._escritorio(), None, [vazio], [], ["08/2026"])
-        self.assertIsNone(r["total"]["pct_liquida"])
         self.assertIsNone(r["total"]["pct_bruta"])
+        self.assertIsNone(r["total"]["pct_orc"])
         self.assertAlmostEqual(r["total"]["custo"], 425_000.0)
 
     def test_a_secao_mora_na_controladoria_e_usa_o_consolidado(self):
@@ -11010,12 +11038,17 @@ class TesteForecastRollingDoAno(unittest.TestCase):
         cls.rec["11/2026"], cls.eb["11/2026"] = 4_000_000.0, 1_600_000.0
         cls.orc_rec = {c: 12_000_000.0 for c in cls.cols}
         cls.orc_eb = {c: 2_400_000.0 for c in cls.cols}
+        # A receita BRUTA (base da margem desde 10/12/2026) = liquida x 1,25:
+        # 12,5 M nos meses fechados, 5 M nos 10 dias de novembro, 15 M orcados.
+        cls.bru = {c: v * 1.25 for c, v in cls.rec.items()}
+        cls.orc_bru = {c: 15_000_000.0 for c in cls.cols}
 
     def _real(self, linha, col):
-        return (self.rec if linha.startswith("3") else self.eb).get(col, 0.0)
+        tabela = self.bru if linha.startswith("1 ") else (self.rec if linha.startswith("3") else self.eb)
+        return tabela.get(col, 0.0)
 
     def _orc(self, linha, col):
-        return (self.orc_rec if linha.startswith("3") else self.orc_eb)[col]
+        return (self.orc_bru if linha.startswith("1 ") else (self.orc_rec if linha.startswith("3") else self.orc_eb))[col]
 
     def test_deltas_por_mes_separam_receita_e_ebitda(self):
         d = self.ns["deltas_de_fechamento_por_mes"]([
@@ -11038,18 +11071,27 @@ class TesteForecastRollingDoAno(unittest.TestCase):
         # receita: 10 fechados x 10 M + novembro no ritmo (4 M / 10 dias x 30 = 12 M) + dezembro na media (10 M)
         self.assertAlmostEqual(rec["lancado"], 104_000_000.0); self.assertAlmostEqual(rec["aberto_restante"], 8_000_000.0)
         self.assertAlmostEqual(rec["restantes"], 10_000_000.0); self.assertAlmostEqual(rec["forecast"], 122_000_000.0)
-        # EBITDA: outubro ajustado 2,5 M (3,0 - 0,5 da folha) -> base dos 3 ultimos = 2,5 M, margem da base 25%
+        # receita BRUTA: 10 x 12,5 M + novembro no ritmo (5 M / 10 x 30 = 15 M) + dezembro na media (12,5 M);
+        # pendencia de fechamento nao mexe nela.
+        bru = r["receita_bruta"]
+        self.assertAlmostEqual(bru["lancado"], 130_000_000.0); self.assertAlmostEqual(bru["aberto_restante"], 10_000_000.0)
+        self.assertAlmostEqual(bru["restantes"], 12_500_000.0); self.assertAlmostEqual(bru["forecast"], 152_500_000.0)
+        self.assertAlmostEqual(bru["pendente"], 0.0); self.assertAlmostEqual(bru["orcado"], 180_000_000.0)
+        # EBITDA: outubro ajustado 2,5 M (3,0 - 0,5 da folha) -> base dos 3 ultimos = 2,5 M sobre 12,5 M de bruta = 20%
+        self.assertAlmostEqual(r["margem_base"], 20.0, msg="margem da base = EBITDA ajustado / receita BRUTA")
         self.assertAlmostEqual(eb["pendente"], -500_000.0)
         self.assertAlmostEqual(eb["fechados_ajustado"], 25_000_000.0)
-        self.assertAlmostEqual(eb["aberto_projetado"], 3_000_000.0, msg="novembro = receita projetada 12 M x 25%")
+        self.assertAlmostEqual(eb["aberto_projetado"], 3_000_000.0, msg="novembro = bruta projetada 15 M x 20%")
         self.assertAlmostEqual(eb["aberto_restante"], 1_400_000.0, msg="3,0 M projetados - 1,6 M lancados")
         self.assertAlmostEqual(eb["restantes"], 2_500_000.0)
         self.assertAlmostEqual(eb["forecast"], 30_500_000.0)
         self.assertAlmostEqual(eb["lancado"] + eb["pendente"] + eb["aberto_restante"] + eb["restantes"], eb["forecast"])
         self.assertAlmostEqual(eb["orcado"], 28_800_000.0); self.assertAlmostEqual(eb["pct"], 30.5 / 28.8 * 100)
-        self.assertAlmostEqual(m["forecast"], 25.0); self.assertAlmostEqual(m["orcado"], 20.0)
-        self.assertAlmostEqual(m["fechados"], 25.0)
-        self.assertAlmostEqual(m["lancado"], 27_100_000.0 / 104_000_000.0 * 100, msg="o lancado ainda carrega a margem inflada de novembro")
+        # margens sobre a receita BRUTA: 30,5 / 152,5 = 20%; orcado 28,8 / 180 = 16%; fechados 25 / 125 = 20%
+        self.assertAlmostEqual(m["forecast"], 20.0); self.assertAlmostEqual(m["orcado"], 16.0)
+        self.assertAlmostEqual(m["fechados"], 20.0)
+        self.assertAlmostEqual(m["lancado"], 27_100_000.0 / 130_000_000.0 * 100, msg="o lancado ainda carrega a margem inflada de novembro")
+        self.assertNotAlmostEqual(m["forecast"], 30_500_000.0 / 122_000_000.0 * 100, msg="25% era a margem sobre a liquida")
         self.assertEqual(r["pendentes"], {"10/2026": (0.0, 500_000.0)})
         tipos = [s["tipo"] for s in r["series"]]
         self.assertEqual(tipos, ["fechado"] * 10 + ["aberto", "restante"])
@@ -11081,9 +11123,12 @@ class TesteForecastRollingDoAno(unittest.TestCase):
         self.assertIn("deltas_de_fechamento_por_mes(_detalhes_fc)", secao)
         self.assertIn("_deltas_pendentes_do_fechamento(", secao, "as pendencias vem da mesma conta do cartao da Visao Geral")
         self.assertIn("timedelta(days=DIAS_DEFASAGEM_DADOS)", secao, "o mes em aberto e o mes dos DADOS (D+2)")
-        self.assertIn('"EBITDA % previsto · fechamento do ano"', secao); self.assertIn("Margem EBITDA (%) — prevista", secao)
+        self.assertIn('"EBITDA % previsto · fechamento do ano"', secao)
+        self.assertIn("Margem EBITDA (%) — EBITDA ÷ receita bruta", secao)
+        self.assertIn('(("Receita Bruta", fc_bruta), ("Receita Líquida", fc_receita),', secao, "a base da margem aparece na tabela")
+        self.assertIn("sobre a receita bruta · orçado", secao)
         # a Visão Geral mostra a mesma previsão no cartão de margem
-        vg = FONTE[FONTE.index('_margem_sub = "Realizada no Período"'):FONTE.index('label="MARGEM EBITDA %"')]
+        vg = FONTE[FONTE.index('_margem_sub = "Realizada no Período"'):FONTE.index('label="MARGEM EBITDA % · S/ REC. BRUTA"')]
         self.assertIn("forecast_rolling_do_ano(", vg); self.assertIn("Ano previsto:", vg)
         self.assertIn("deltas_de_fechamento_por_mes(_det_ano_vg)", vg)
         self.assertIn("Restante do mês aberto", secao); self.assertIn("Falta lançar", secao)
@@ -11342,6 +11387,151 @@ class TesteParticipacaoNoFaturamento(unittest.TestCase):
         self.assertIn("LINHA_FATURAMENTO_DRE, cols_kpi, exato_linha_sintetica=True", trecho)
         self.assertLess(i, FONTE.index('with st.expander("🧪 Simulador executivo'), "fica antes do simulador, na Visao Geral")
         self.assertLess(FONTE.index("with tab1:"), i); self.assertLess(i, FONTE.index("with tab2:"))
+
+
+class TesteReguaUnicaDosPercentuais(unittest.TestCase):
+    """10/12/2026: todo percentual que dividia um valor pela receita LIQUIDA
+    passou a dividir pela receita BRUTA (linha 1 da DRE) -- margem EBITDA,
+    peso de custo e de despesa, analise vertical, ponto de equilibrio,
+    forecast, simuladores, relatorio das coordenacoes, briefing e board pack.
+    Parte do Painel Executivo ja usava a bruta; o mesmo custo aparecia com
+    dois pesos. A liquida continua aparecendo como VALOR e no atingimento do
+    proprio orcado."""
+
+    @classmethod
+    def setUpClass(cls):
+        pasta = os.path.dirname(os.path.abspath(CAMINHO_APP))
+        cls.fontes_extras = {}
+        for nome in ("briefing.py", "board_pack.py"):
+            caminho = os.path.join(pasta, nome)
+            cls.fontes_extras[nome] = open(caminho, encoding="utf-8").read() if os.path.exists(caminho) else None
+
+    def test_ninguem_divide_pela_receita_liquida(self):
+        """A CONTA, nao o nome: procura divisao por variavel de receita
+        liquida. So sobra o atingimento (liquida realizada / liquida orcada),
+        que compara a linha com o orcado dela mesma."""
+        achados = re.findall(r"/\s*\(?\s*(\w*rec_liq\w*|\w*rec_liquida\w*|\w*receita_liquida\w*)", FONTE)
+        self.assertTrue(achados, "o filtro deixou de achar o atingimento -- a busca quebrou")
+        self.assertEqual([nome for nome in achados if "orc" not in nome], [],
+                         "alguem voltou a dividir pela receita liquida")
+        self.assertEqual(sorted(set(achados)), ["rec_liq_orc", "rec_liq_orc_kpi"])
+        # nem buscando a linha 3 pelo numero para servir de base
+        self.assertNotIn('valores_por_conta.get("3")', FONTE); self.assertNotIn('_numero_linha_dre(c) == "3"', FONTE)
+        self.assertNotIn("LINHA_RECEITA_LIQUIDA", FONTE); self.assertNotIn("pct_liquida", FONTE)
+        self.assertEqual(carregar([], ["LINHA_RECEITA_DOS_PERCENTUAIS"])["LINHA_RECEITA_DOS_PERCENTUAIS"], "1 - Receita Operacional Bruta")
+
+    def test_nenhum_texto_diz_que_o_percentual_e_sobre_a_liquida(self):
+        for frase in ("da receita líquida", "da Receita Líquida", "DA RECEITA LÍQUIDA", "sobre a receita líquida",
+                      "peso na receita líquida", "pela Receita Operacional Líquida", "da Receita Operacional Líquida"):
+            self.assertNotIn(frase, FONTE, frase)
+        for frase in ('label="% DA RECEITA BRUTA"', "% da receita bruta · Orçado:", "<b>rec.</b> = peso na receita bruta",
+                      "EBITDA (%) = EBITDA do mês dividido pela Receita Operacional Bruta do mesmo mês.",
+                      "11 - EBITDA (%) = EBITDA dividido pela Receita Operacional Bruta.",
+                      'label="MARGEM EBITDA % · S/ REC. BRUTA"', '"Margem EBITDA · s/ rec. bruta"',
+                      '"Custos + Despesas / Rec. Bruta"', "RÉGUA ÚNICA DOS PERCENTUAIS (10/12/2026)"):
+            self.assertIn(frase, FONTE, frase)
+
+    def test_cada_tela_divide_pela_bruta(self):
+        contas = [
+            # Visao Geral
+            "margem_ebitda_kpi = (ebitda_real_kpi / rec_bruta_real_kpi * 100) if rec_bruta_real_kpi != 0 else 0",
+            "rec_bruta_real_kpi, ebitda_real_kpi, _d_eb_f)",
+            '"rec_liq": rec_liq_real_kpi, "rec_bruta": rec_bruta_real_kpi,',
+            "base_rec = rec_bruta if rec_bruta != 0 else 1.0", "p_rec_liq = round((rec_liq / base_rec) * 100)",
+            # TV
+            "margem_ebitda = (ebitda_real / rec_bruta_real * 100) if rec_bruta_real else 0",
+            "margem_ebitda_orc = (ebitda_orc / rec_bruta_orc * 100) if rec_bruta_orc else 0",
+            "pct_custos_sobre_receita = (total_custos_desp_tv / rec_bruta_real * 100) if rec_bruta_real else 0",
+            "meses_ativos_tv, _abrir_por_mes_tv_kpi, rec_bruta_real,",
+            "pct_da_receita = (v_grp / rec_bruta_real * 100) if rec_bruta_real else 0",
+            "_pcts_m = [(_v / _rec_bru_s[_i] * 100)", "_total_grp / _rec_bru_t * 100",
+            "_pct_soma_rec = (_soma_grupos / rec_bruta_real * 100) if rec_bruta_real else 0",
+            # DRE e resumo gerencial
+            "av_real_pct = (v_real / rec_bruta_av_real * 100) if rec_bruta_av_real != 0 else 0.0",
+            "av_orc_pct = (v_orc / rec_bruta_av_orc * 100) if rec_bruta_av_orc != 0 else 0.0",
+            "return (valor / rec_bruta_ger * 100) if rec_bruta_ger else 0.0",
+            # departamentos
+            "pct_da_receita_dept = (dept_real_abs / rec_bruta_real_dept * 100) if rec_bruta_real_dept else 0.0",
+            "margem_simulada = (ebitda_simulado / rec_bruta_impacto * 100) if rec_bruta_impacto else 0.0",
+            'bruta = _valor(ctx["dfs_real"], _linha(1))', '("EBITDA % · s/ receita bruta", _texto_pct(ebitda, bruta),',
+            '"% da receita": abs(_pct(real, bruta)),',
+            "rec_u = get_valor_consolidado_multi([df_r], _linha(1), colunas, exato_linha_sintetica=True)",
+            '"Receita bruta (R$)": rec_u,', '"Receita bruta do canal (R$)": abs(receita),',
+            'loja["Receita bruta do canal (R$)"] * REFERENCIA_MKT_PCT_LOJA / 100',
+            # alerta, estresse, relatorio em Excel
+            'rec_mes = get_valor_consolidado_multi(list_real, "1 - Receita Operacional Bruta", [col])',
+            'rec_bruta_original_stress = _valor_linha_stress("1 - Receita Operacional Bruta")',
+            "margem_nova_stress = (ebitda_novo_stress / rec_bruta_novo_stress * 100) if rec_bruta_novo_stress else 0",
+            'receita = valores_por_conta.get("1")', '_numero_linha_dre(c) == "1"), None)',
+            # Painel Executivo: custo do escritorio
+            'value=_fmt_pct_cer(_t["pct_bruta"])', '"% da receita": _fmt_pct_cer(b["pct_bruta"]),',
+            '"Receita bruta do grupo": formata_brl(b["receita_bruta"]),',
+        ]
+        for conta in contas:
+            self.assertEqual(FONTE.count(conta), 1, conta)
+        self.assertEqual(FONTE.count('get_valor_consolidado_multi(ctx["dfs_real"], LINHA_RECEITA_DOS_PERCENTUAIS, colunas))'), 4,
+                         "Mercadorias, Logistica, RH e Comercial")
+
+    def test_o_ponto_de_equilibrio_e_dito_em_receita_bruta(self):
+        """As deducoes viram custo variavel (sobem com a venda, como o CMV): a
+        margem de contribuicao em reais nao muda, a base do % sim -- e a
+        margem de seguranca em % fica igual, que e a prova de que so mudou a
+        regua."""
+        i = FONTE.index("# 1. PONTO DE EQUILÍBRIO"); secao = FONTE[i:FONTE.index("# 2. ", i)]
+        for conta in ("deducoes_diag = max(rec_bruta_diag - rec_liq_diag, 0.0)",
+                      "custos_variaveis_diag = deducoes_diag + cmv_diag + desp_var_diag",
+                      "mc_valor_diag = rec_bruta_diag - custos_variaveis_diag",
+                      "mc_pct_diag = (mc_valor_diag / rec_bruta_diag) if rec_bruta_diag else 0",
+                      "margem_seguranca_valor = rec_bruta_diag - ponto_equilibrio_diag",
+                      "pos_pe = ponto_equilibrio_diag / rec_bruta_diag * 100 if rec_bruta_diag else 0",
+                      "receita bruta realizada", "Custos variáveis e deduções", "A receita bruta pode cair até"):
+            self.assertIn(conta, secao, conta)
+        self.assertNotIn("/ rec_liq_diag", secao)
+        # a mesma conta, feita a mao nas duas reguas
+        bruta, liquida, cmv, var, fixos = 1250.0, 1000.0, 400.0, 150.0, 300.0
+        mc = liquida - cmv - var
+        pe_liq, pe_bru = fixos / (mc / liquida), fixos / (mc / bruta)
+        self.assertAlmostEqual(bruta - (bruta - liquida) - cmv - var, mc, msg="a margem de contribuicao em reais e a mesma")
+        self.assertAlmostEqual(pe_bru, pe_liq * bruta / liquida, msg="o ponto de equilibrio passa a ser dito em receita bruta")
+        self.assertAlmostEqual((bruta - pe_bru) / bruta, (liquida - pe_liq) / liquida, msg="a folga em % nao muda")
+
+    def test_o_relatorio_das_coordenacoes_fecha_com_o_ebitda_sobre_a_bruta(self):
+        from openpyxl.styles import Border, Side
+        ns = carregar(["_criar_aba_resumo_anual", "_nome_aba_seguro", "_escrever_titulo", "_escrever_legenda",
+                       "_fonte_por_valor", "get_valor_consolidado_multi", "_numero_linha_dre"],
+                      ["_THIN", "EXCEL_STYLE", "GRUPO_EBITDA_DRE", "_CARACTERES_INVALIDOS_ABA"], extras={"Border": Border, "Side": Side})
+        nomes = ["1 - Receita Operacional Bruta", "3 - Receita Operacional Liquida", "11 - EBITDA"]
+        real = pd.DataFrame({"Nome": nomes, "01/2026": [1000.0, 800.0, 100.0], "02/2026": [2000.0, 1600.0, 300.0]})
+        orc = pd.DataFrame({"Nome": nomes, "01/2026": [1000.0, 800.0, 150.0], "02/2026": [1000.0, 800.0, 150.0]})
+        wb = Workbook()
+        ns["_criar_aba_resumo_anual"](wb, set(), "LJ - G&A", orc, real, {"JANEIRO": "01/2026", "FEVEREIRO": "02/2026"},
+                                      nomes, "Gerado em 10/12/2026")
+        ws = wb["Anual - LJ - G&A"]
+        linha = next(r for r in range(1, ws.max_row + 1) if ws.cell(row=r, column=1).value == "11 - EBITDA (%)")
+        valores = [ws.cell(row=linha, column=c).value for c in range(2, 8)]      # (orc, real) de jan, fev e total
+        esperado = [15.0, 10.0, 15.0, 15.0, 300.0 / 2000.0 * 100, 400.0 / 3000.0 * 100]
+        for obtido, certo in zip(valores, esperado):
+            self.assertAlmostEqual(obtido, certo, msg="EBITDA / receita BRUTA, mes a mes e no total (sobre a liquida daria 12,5 em janeiro)")
+        legendas = " ".join(str(c.value) for linha_ws in ws.iter_rows() for c in linha_ws if isinstance(c.value, str))
+        self.assertIn("Receita Operacional Bruta", legendas); self.assertNotIn("Líquida", legendas)
+        # sem a linha 1 entre as contas escolhidas nao ha base: a linha do % nao e inventada
+        wb2 = Workbook()
+        ns["_criar_aba_resumo_anual"](wb2, set(), "VD", orc, real, {"JANEIRO": "01/2026"}, nomes[1:], "x")
+        self.assertFalse(any(ws2_c.value == "11 - EBITDA (%)" for linha_ws in wb2["Anual - VD"].iter_rows() for ws2_c in linha_ws))
+
+    def test_briefing_e_board_pack_falam_a_mesma_lingua(self):
+        briefing, board = self.fontes_extras["briefing.py"], self.fontes_extras["board_pack.py"]
+        if briefing is None or board is None:
+            self.skipTest("briefing.py / board_pack.py nao estao na pasta do app")
+        self.assertIn('valor("real", "1 - Receita Operacional Bruta", cols_kpi),\n                valor("real", "11 - EBITDA", cols_kpi), d_eb)', briefing,
+                      "a projecao de fechamento do e-mail usa a bruta e a assinatura nova (3 argumentos)")
+        self.assertIn('margem = fatos["ebitda_real"] / fatos["rec_bruta_real"] * 100', briefing)
+        self.assertIn('margem = fatos["ebitda_real"] / fatos["rec_bruta_real"] * 100', board)
+        self.assertEqual(board.count("margem_orc = eb_o / bru_o"), 2, "Ishikawa e 5 Porques")
+        for fonte in (briefing, board):
+            self.assertNotIn('fatos["ebitda_real"] / fatos["rec_real"]', fonte)
+            self.assertNotIn("eb_o / rec_o", fonte)
+            self.assertIn("Margem EBITDA s/ rec. bruta", fonte)
 
 
 if __name__ == "__main__":
