@@ -4714,6 +4714,34 @@ def _escalar_orcado_mes_corrente(list_orc, colunas_periodo, meses_cols_ref, data
     return escalados, aviso
 
 
+def tabela_das_linhas_informativas(linhas, dfs_real, dfs_orc, colunas):
+    """Realizado x orçado das linhas "fora da gestão do departamento" (no MKT,
+    a 6.24.1 - Gestão GB, que é da indústria), uma linha da tabela por linha
+    da DRE.
+
+    O ORÇADO É O DA PLANILHA, CHEIO (14/12/2026): quem chama passa o orçado
+    SEM o ajuste proporcional do mês corrente. Com o ajuste, em 14/12 a
+    6.24.1.1.1 aparecia com R$ 2.367.042,37 de orçado no ano, contra
+    R$ 2.494.225,44 na planilha -- dezembro entrava por 14/31 -- e o número
+    não fechava com nada que a Controladoria tivesse em mãos. A régua
+    proporcional existe para o KPI e o alerta do departamento não dispararem
+    no meio do mês; estas linhas não entram em KPI, soma nem alerta, e são
+    cobradas em parcelas (a GB vem em meses alternados), não por dia.
+
+    Uma função só para as duas abas que desenham o bloco (Visão do
+    Departamento e DRE): com cada uma fazendo a sua conta, a mesma linha
+    mostrava dois orçados na mesma visão."""
+    tabela = []
+    for linha in linhas:
+        realizado = abs(get_valor_consolidado_multi(dfs_real, linha, colunas, exato_linha_sintetica=True))
+        orcado = abs(get_valor_consolidado_multi(dfs_orc, linha, colunas, exato_linha_sintetica=True))
+        tabela.append({
+            "Conta / Linha DRE": linha, "Realizado (R$)": realizado, "Orçado (R$)": orcado,
+            "Desvio (R$)": realizado - orcado,
+        })
+    return tabela
+
+
 def _mask_loja_por_centro_custo(df_diario, candidatos_loja):
     """Retorna a máscara (True/False por linha) de correspondência da coluna
     "Centro de Custos" do DIÁRIO contra um ou mais candidatos de loja.
@@ -21283,7 +21311,8 @@ with tab1:
         else:
             # Orçado ajustado ao mês corrente, UMA vez, na fonte: daqui para
             # baixo todo número desta tela (cartões, bloco do departamento,
-            # tabelas) lê o mesmo orçamento.
+            # tabelas) lê o mesmo orçamento. A exceção, de propósito, são as
+            # linhas informativas lá embaixo: orçado cheio, igual à planilha.
             list_df_orc_dept, _aviso_proporcional = _escalar_orcado_mes_corrente(
                 list_df_orc, cols_kpi, list(m_map.values()), datetime.now(FUSO_BR).date()
             )
@@ -21508,15 +21537,16 @@ with tab1:
                     "departamento -- estão aqui só para conhecimento dos valores, e não entram em nenhum "
                     "KPI, gráfico ou soma do departamento acima."
                 )
-                linhas_tabela_info = []
-                for l in linhas_departamento_informativas:
-                    v_r_info = abs(get_valor_consolidado_multi(list_df_real, l, cols_kpi, exato_linha_sintetica=True))
-                    v_o_info = abs(get_valor_consolidado_multi(list_df_orc_dept, l, cols_kpi, exato_linha_sintetica=True))
-                    linhas_tabela_info.append({
-                        "Conta / Linha DRE": l, "Realizado (R$)": v_r_info, "Orçado (R$)": v_o_info,
-                        "Desvio (R$)": v_r_info - v_o_info,
-                    })
-                df_tabela_info = pd.DataFrame(linhas_tabela_info)
+                if _aviso_proporcional:
+                    st.caption(
+                        "O orçado desta tabela é o do período inteiro, igual ao da planilha de orçamento: "
+                        "o ajuste proporcional do mês corrente, usado nos cartões e nas tabelas acima, vale "
+                        "só para as linhas geridas pelo departamento."
+                    )
+                # list_df_orc, e NÃO list_df_orc_dept (14/12/2026): ver
+                # tabela_das_linhas_informativas.
+                df_tabela_info = pd.DataFrame(tabela_das_linhas_informativas(
+                    linhas_departamento_informativas, list_df_real, list_df_orc, cols_kpi))
                 mostrar_tabela(
                     df_tabela_info.style.format(
                         {
@@ -22705,14 +22735,8 @@ with tab2:
             "Essas linhas aparecem na DRE dentro do mesmo grupo, mas não são geridas por este "
             "departamento -- estão aqui só para conhecimento dos valores."
         )
-        linhas_tabela_info_dre = []
-        for l in linhas_departamento_informativas:
-            v_r_info_dre = abs(get_valor_consolidado_multi(list_df_real, l, cols_graficos, exato_linha_sintetica=True))
-            v_o_info_dre = abs(get_valor_consolidado_multi(list_df_orc, l, cols_graficos, exato_linha_sintetica=True))
-            linhas_tabela_info_dre.append({
-                "Conta / Linha DRE": l, "Realizado (R$)": v_r_info_dre, "Orçado (R$)": v_o_info_dre,
-                "Desvio (R$)": v_r_info_dre - v_o_info_dre,
-            })
+        linhas_tabela_info_dre = tabela_das_linhas_informativas(
+            linhas_departamento_informativas, list_df_real, list_df_orc, cols_graficos)
         mostrar_tabela(
             pd.DataFrame(linhas_tabela_info_dre).style.format(
                 {"Realizado (R$)": formata_brl, "Orçado (R$)": formata_brl, "Desvio (R$)": formata_brl}

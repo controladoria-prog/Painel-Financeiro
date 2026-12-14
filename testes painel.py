@@ -58,6 +58,8 @@ FUSO_BR = ZoneInfo("America/Sao_Paulo")
 DEPENDENCIAS = {
     # 30/10/2026: as buscas na DRE passam pelo indice por DataFrame.
     "get_valor_consolidado_multi": ["_indice_dre", "_indice_posicoes_contendo", "_indice_soma", "_indice_coluna"],
+    # Linhas informativas do departamento com o orcado cheio (14/12/2026).
+    "tabela_das_linhas_informativas": ["get_valor_consolidado_multi"],
     # Lançamentos que compõem a linha da DRE (10/11/2026).
     "lancamentos_da_linha_dre": ["numeros_das_linhas_dre", "_texto_do_diario", "_numero_linha_dre", "_normalizar_texto"],
     "numeros_das_linhas_dre": ["_numero_linha_dre"],
@@ -1450,6 +1452,51 @@ class TesteRevisaoDosPaineis(unittest.TestCase):
                                                           date(2026, 8, 18))
         self.assertIs(saida, orc)
         self.assertEqual(aviso, "")
+
+    def test_linhas_informativas_mostram_o_orcado_da_planilha(self):
+        """14/12/2026: na visao de MKT a 6.24.1.1.1 (Gestao do GB) aparecia com
+        R$ 2.367.042,37 de orcado no ano, e a planilha de orcamento diz
+        R$ 2.494.225,44 -- era dezembro entrando por 14/31. Linha informativa
+        nao entra em KPI, soma nem alerta: mostra o orcado cheio, o numero que
+        a Controladoria tem na planilha. Os valores sao os da planilha real."""
+        ns = carregar(["tabela_das_linhas_informativas", "_fator_proporcional_mes_corrente",
+                       "_escalar_orcado_mes_corrente"])
+        linha = "6.24.1.1.1 - MKT-REG: 01. Mídia e Ativação (Gestão do GB)"
+        meses = [f"{m:02d}/2026" for m in range(1, 13)]
+        orcado = [-343371.20, 0.0, -389970.89, 0.0, -469079.72, 0.0, -408991.45, 0.0,
+                  -425304.15, 0.0, -225585.97, -231922.06]
+        realizado = orcado[:11] + [0.0]                      # dezembro ainda sem lancamento
+        nomes = ["6.24 - Esforços de Marketing", "    " + linha]      # com o recuo da planilha
+        orc = [pd.DataFrame({"Nome": nomes, **{m: [v * 2, v] for m, v in zip(meses, orcado)}})]
+        real = [pd.DataFrame({"Nome": nomes, **{m: [v * 2, v] for m, v in zip(meses, realizado)}})]
+        f = ns["tabela_das_linhas_informativas"]
+        tabela = f([linha], real, orc, meses)
+        self.assertEqual([t["Conta / Linha DRE"] for t in tabela], [linha])
+        self.assertAlmostEqual(tabela[0]["Orçado (R$)"], 2_494_225.44, places=2, msg="o Total da planilha de orcamento")
+        self.assertAlmostEqual(tabela[0]["Realizado (R$)"], 2_262_303.38, places=2)
+        self.assertAlmostEqual(tabela[0]["Desvio (R$)"], -231_922.06, places=2, msg="realizado menos orcado")
+        # O que a tela mostrava: a mesma conta sobre o orcado escalado em 14/12.
+        escalado, _aviso = ns["_escalar_orcado_mes_corrente"](orc, meses, meses, date(2026, 12, 14))
+        self.assertAlmostEqual(f([linha], real, escalado, meses)[0]["Orçado (R$)"], 2_367_042.37, places=2,
+                               msg="o numero do print de 14/12: dezembro por 14/31")
+        # Periodo fechado (ate novembro): nunca houve diferenca.
+        self.assertAlmostEqual(f([linha], real, orc, meses[:11])[0]["Orçado (R$)"], 2_262_303.38, places=2)
+        self.assertEqual(f([], real, orc, meses), [])
+
+    def test_as_duas_abas_fazem_a_mesma_conta_nas_linhas_informativas(self):
+        """A Visao do Departamento usava o orcado proporcional e a aba DRE o
+        cheio: a mesma linha, na mesma visao, com dois orcados."""
+        self.assertEqual(FONTE.count("tabela_das_linhas_informativas("), 3,
+                         "a definicao e as duas abas que desenham o bloco (Visao do Departamento e DRE)")
+        i = FONTE.index("-- não entram em nenhum KPI/gráfico/soma do")
+        bloco = FONTE[i:FONTE.index("📊 Visão Geral & Charts — Indicadores Executivos", i)]
+        self.assertIn("linhas_departamento_informativas, list_df_real, list_df_orc, cols_kpi))", bloco)
+        self.assertNotIn("list_df_orc_dept, l, cols_kpi", bloco, "o orcado proporcional voltou para as linhas informativas")
+        self.assertIn("if _aviso_proporcional:", bloco)
+        self.assertIn("igual ao da planilha de orçamento", bloco, "a tela precisa dizer que este orcado e o cheio")
+        self.assertIn("linhas_departamento_informativas, list_df_real, list_df_orc, cols_graficos)", FONTE)
+        # as linhas geridas pelo departamento continuam na regua proporcional (regra de 17/08)
+        self.assertIn("v_o = abs(get_valor_consolidado_multi(list_df_orc_dept, l, cols_kpi, exato_linha_sintetica=True))", FONTE)
 
     def test_mkt_acumula_o_fora_do_1pct(self):
         """Se um segundo canal passar a descontar, o valor do primeiro nao
