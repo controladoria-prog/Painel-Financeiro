@@ -1188,5 +1188,22 @@
    "Serviços de Terceiros",
    "Despesas Estruturais"
   ]
+ },
+ {
+  "data": "2026-12-16",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 14,
+  "rec_mes": 5368067.33,
+  "ritmo_pct": 82.19110490500228,
+  "chance": 0.01,
+  "rec_ytd": 120860566.03,
+  "ebitda_ytd": 31783266.19,
+  "margem_proj": 24.182362274211727,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
  }
 ]
