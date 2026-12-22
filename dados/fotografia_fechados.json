@@ -1,5 +1,5 @@
 {
- "data": "2026-12-21",
+ "data": "2026-12-22",
  "meses": {
   "01/2026": {
    "3 - Receita Operacional Liquida": 7498373.2,
@@ -392,10 +392,10 @@
    "8.8 - Serviços de Terceiros": -384978.57999999996
   },
   "11/2026": {
-   "3 - Receita Operacional Liquida": 13548294.650000002,
-   "2 - Deduções da Receita Operacional Bruta": 0.0,
+   "3 - Receita Operacional Liquida": 12835007.930000002,
+   "2 - Deduções da Receita Operacional Bruta": -713286.72,
    "4 - Custo das Vendas": -5591761.449999999,
-   "11 - EBITDA": 5346246.48,
+   "11 - EBITDA": 4632959.760000001,
    "6.1 - Comissões sobre Vendas": 0.0,
    "6.2 - Taxa com Cartão de Crédito / Débito": -100061.67000000001,
    "6.3 - POS Cartões": -82856.67000000001,
