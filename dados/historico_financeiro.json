@@ -748,5 +748,15 @@
    "R$ 7.534.525,38 vencidos e ainda não pagos",
    "50% do desembolso do mês em 3 dias"
   ]
+ },
+ {
+  "data": "2026-12-23",
+  "saldo": 5622656.210000001,
+  "titulos": [
+   "R$ 56.028,79 vencidos e ainda não pagos",
+   "Reserva do mês em 26% (meta: 30%)",
+   "50% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 27/12"
+  ]
  }
 ]
