@@ -758,5 +758,14 @@
    "50% do desembolso do mês em 3 dias",
    "LOJA sem recurso próprio em 27/12"
   ]
+ },
+ {
+  "data": "2026-12-24",
+  "saldo": 6751649.829999999,
+  "titulos": [
+   "R$ 60.503,86 vencidos e ainda não pagos",
+   "Reserva do mês em 26% (meta: 30%)",
+   "50% do desembolso do mês em 3 dias"
+  ]
  }
 ]
