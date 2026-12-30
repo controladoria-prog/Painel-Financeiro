@@ -370,7 +370,12 @@ def montar_board_pack(fatos, itens, series, hoje, ns=None, modo="consolidado"):
                if fatos.get("margem_proj") is not None else "sobre a receita bruta · realizada no período")
         cartoes.append(("Margem EBITDA s/ rec. bruta", f"{pct(margem)}%", sub))
     r = fatos.get("ritmo")
-    if r:
+    if r and r.get("rec_real") == 0 and not r.get("pct"):
+        # Mês recém-aberto, sem receita na planilha (30/12/2026): falta o dado,
+        # e "0%" leria como venda zero -- a mesma regra do e-mail e da narrativa.
+        cartoes.append((f"Ritmo de {str(r['mes']).capitalize()}", "—",
+                        f"ainda sem receita lançada · dia {r['dia']} de {r['dias']}"))
+    elif r:
         cartoes.append((f"Ritmo de {str(r['mes']).capitalize()}", f"{r['pct']:.0f}%",
                         f"dia {r['dia']} de {r['dias']}" + (f" · chance {r['chance'] * 100:.0f}%" if r.get("chance") is not None else "")))
     largura = 12.3 / max(len(cartoes), 1)
@@ -521,8 +526,12 @@ def main(argv):
     ns = carregar_funcoes_do_app()
     fatos, itens, ctx = montar_briefing(ns, url_fech=os.environ.get("FECHAMENTO_CSV_URL", ""))
     hoje = ctx["hoje"]
+    # Os gráficos vão até o último mês FECHADO do período que o briefing
+    # resolveu (30/12/2026): em janeiro, os doze meses do ano que fechou --
+    # antes o corte era só o número do mês, sobre as colunas do ano de hoje.
+    fechados = ctx["cols_fechados"]
     series = series_mensais(ns, ctx["list_df_real"], ctx["list_df_orc"], ctx["meses_cols"], ctx["m_map"],
-                            ate_mes=hoje.month - 1 if hoje.month > 1 else 12)
+                            ate_mes=fechados[-1] if fechados else None)
     fatos["responsaveis"] = responsaveis_por_conta(ns, ctx.get("linhas", []))
     pptx_bytes = montar_board_pack(fatos, itens, series, hoje, ns)
     nome = f"board_pack_{hoje.strftime('%Y-%m')}.pptx"

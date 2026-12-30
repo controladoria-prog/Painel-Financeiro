@@ -31,7 +31,7 @@ from datetime import datetime
 
 from briefing import (CID_LOGO, CORES, FONTE, DIAS_SEMANA, carregar_funcoes_do_app,
                       emails_do_departamento, enviar_email, fatos_do_departamento,
-                      linhas_do_departamento_escopo, moldura_email, montar_briefing, urls_das_planilhas)
+                      linhas_do_departamento_escopo, moldura_email, montar_briefing)
 
 CAMINHO_ESTADO = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               "dados", "estado_alertas.json")
@@ -65,6 +65,10 @@ def avaliar_alertas(fatos, hoje, fmt=None):
     alertas = []
     mc = fatos.get("mes_corrente") or {}
     mes_ref = str(mc.get("col") or hoje.strftime("%m/%Y"))
+    # Em janeiro a base fechada é o ANO ANTERIOR inteiro (ver periodo_do_briefing):
+    # o aviso diz de que ano está falando.
+    ano_fechado = str(fatos.get("sufixo_acumulado") or "")
+    base_txt = f" nos meses fechados de {ano_fechado}." if ano_fechado.isdigit() else " nos meses fechados."
     for e in fatos.get("estouros") or []:
         pct = e.get("pct")
         if e.get("desvio", 0) >= ESTOURO_MINIMO_REAIS or (pct is not None and pct >= ESTOURO_MINIMO_PCT):
@@ -73,7 +77,7 @@ def avaliar_alertas(fatos, hoje, fmt=None):
                 "titulo": f"{e['conta']} passou do orçado",
                 "detalhe": (f"+{fmt(e['desvio'])} acima do orçado"
                             + (f" (+{pct:.0f}%)" if pct is not None else " (conta sem orçamento)")
-                            + " nos meses fechados."),
+                            + base_txt),
                 "tom": "negativo",
             })
     r = fatos.get("ritmo") or {}
@@ -96,10 +100,13 @@ def alertas_dos_departamentos(ns, ctx, fmt=None):
     cadastrado e escopo resolvível fora do app."""
     fmt = fmt or (lambda v: f"R$ {v:,.0f}")
     gv = ns["get_valor_consolidado_multi"]
-    hoje = ctx["hoje"]
-    col_corrente = f"{hoje.month:02d}/{hoje.year}"
-    cols_kpi = [c for c in ctx["m_map"].values() if int(c[:2]) <= hoje.month]
-    url_orc, url_real = urls_das_planilhas()
+    # O período e as planilhas são os que o briefing já resolveu (30/12/2026):
+    # o ano de referência -- em janeiro, o ano que está fechando -- e os
+    # caminhos por ano. Refazer a conta aqui com o mês de hoje cortava o ano
+    # fechado em "janeiro" na virada.
+    col_corrente = ctx["col_corrente"]
+    cols_kpi = list(ctx["cols_kpi"])
+    url_orc, url_real = ctx["url_orc"], ctx["url_real"]
     saida = []
     for departamento, modelo in (ns.get("MODELOS_RELATORIO") or {}).items():
         emails = emails_do_departamento(departamento, ns.get("MAPA_EMAIL_DEPARTAMENTO"),
@@ -124,6 +131,7 @@ def alertas_dos_departamentos(ns, ctx, fmt=None):
             return gv(_o if lado == "orc" else _r, linha, cols, exato_linha_sintetica=exato)
 
         f = fatos_do_departamento(valor, linhas, cols_kpi, col_corrente, departamento, ns)
+        base_txt = (f" nos meses fechados de {ctx['ano']}" if ctx.get("fechamento") else " nos meses fechados")
         alertas = []
         for e in f["estouros"]:
             pct = e.get("pct")
@@ -133,7 +141,7 @@ def alertas_dos_departamentos(ns, ctx, fmt=None):
                     "titulo": f"{e['conta']} passou do orçado",
                     "detalhe": (f"+{fmt(e['desvio'])} acima do orçado"
                                 + (f" (+{pct:.0f}%)" if pct is not None else " (conta sem orçamento)")
-                                + f" nos meses fechados · {departamento}"),
+                                + f"{base_txt} · {departamento}"),
                     "tom": "negativo",
                 })
         saida.append((departamento, emails, alertas))

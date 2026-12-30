@@ -20,7 +20,16 @@ Variáveis de ambiente (no GitHub ficam em Settings > Secrets and variables > Ac
     EMAIL_DESTINO       quem recebe; vários separados por vírgula
     FECHAMENTO_CSV_URL  link da planilha de Fechamento Mensal (o mesmo do app; opcional)
     LINK_PAINEL         link do painel para o rodapé do e-mail (opcional)
-    URL_ORCADO, URL_REALIZADO, ABA_DRE, SMTP_SERVIDOR, SMTP_PORTA   opcionais (têm padrão)
+    ABA_DRE, SMTP_SERVIDOR, SMTP_PORTA   opcionais (têm padrão)
+    URL_ORCADO_<ANO>, URL_REALIZADO_<ANO>   opcionais: trocam o link de UM ano (ex.: URL_ORCADO_2027)
+                        sem mexer no código. O padrão é a tabela EXERCICIOS do app.py, a mesma do painel.
+
+O ANO DO BRIEFING (30/12/2026). Cada ano tem as suas planilhas (EXERCICIOS, no
+app.py). O briefing fala do ano corrente, do acumulado até o mês de hoje --
+menos em JANEIRO, quando o ano novo ainda não tem mês fechado: aí ele acompanha
+o FECHAMENTO do ano anterior (os doze meses) e traz o ritmo de janeiro ao lado.
+O ano anterior entra sempre como histórico: é o que alimenta a chance de bater a
+meta, o ano contra ano e a sentinela de retroativos.
 """
 import ast
 import base64
@@ -50,14 +59,15 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 CAMINHO_APP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app.py")
 
-# Os mesmos endereços do obter_caminhos_excel do app; podem ser trocados por
-# variável de ambiente sem mexer no código.
-URL_ORCADO_PADRAO = "https://docs.google.com/spreadsheets/d/1x68Eg_6LlSKeFJEGmfhyBfcGgheSrVsl/export?format=xlsx"
-URL_REALIZADO_PADRAO = "https://docs.google.com/spreadsheets/d/12I0vGpYU_KNhGxAHOMHWAQu3Xkz_EsUZ/export?format=xlsx"
+# Os endereços das planilhas NÃO moram mais aqui (30/12/2026): saem da tabela
+# EXERCICIOS do app.py, um par por ano -- trocar um link é trocar num lugar só,
+# e o painel e os e-mails mudam juntos.
 
 # O que o briefing precisa do app. As dependências de cada uma (funções e
 # constantes que elas chamam) são descobertas sozinhas pela árvore do fonte.
 SEMENTES = [
+    "EXERCICIOS", "url_da_planilha", "caminho_composto", "exercicio_com_historico",
+    "colunas_do_exercicio", "colunas_do_ano", "_eh_linha_de_resultado",
     "carregar_dados_abas", "get_valor_consolidado_multi",
     "fatos_do_ritmo", "montar_fatos_executivos", "montar_narrativa_executiva",
     "narrativa_em_texto", "projetar_margem_fechamento",
@@ -159,23 +169,86 @@ def carregar_funcoes_do_app(caminho=CAMINHO_APP, sementes=SEMENTES):
     return espaco
 
 
+def periodo_do_briefing(anos_cadastrados, hoje):
+    """Sobre qual ano o briefing fala, e como. Devolve um dicionário:
+        ano         o ano de referência (o dos cartões e da narrativa);
+        fechamento  True quando o assunto é o ano FECHADO (os doze meses);
+        carregar    os anos cujas planilhas entram (referência, histórico e o
+                    ano de hoje, para o ritmo do mês corrente);
+        aviso       texto para o e-mail quando o ano de hoje não tem planilha.
+
+    Regras: (1) o ano de hoje, acumulado até o mês de hoje; (2) em JANEIRO não
+    há mês fechado no ano novo -- o briefing acompanha o fechamento do ano
+    anterior, se ele tem planilha; (3) se o ano de hoje ainda não foi
+    cadastrado em EXERCICIOS, continua no último ano que tem, como ano fechado,
+    e diz isso no e-mail (melhor do que parar de chegar)."""
+    cadastrados = sorted(int(a) for a in anos_cadastrados)
+    ano, fechamento, aviso = hoje.year, False, ""
+    if hoje.month == 1 and (hoje.year - 1) in cadastrados:
+        ano, fechamento = hoje.year - 1, True
+    if ano not in cadastrados:
+        anteriores = [a for a in cadastrados if a < ano]
+        if not anteriores:
+            raise SystemExit(f"Não há planilhas cadastradas para {ano} (tabela EXERCICIOS do app.py).")
+        aviso = (f"As planilhas de {hoje.year} ainda não estão cadastradas no painel (tabela EXERCICIOS do "
+                 f"app.py): este e-mail continua mostrando {anteriores[-1]}.")
+        ano, fechamento = anteriores[-1], True
+    carregar = {ano}
+    if (ano - 1) in cadastrados:
+        carregar.add(ano - 1)              # histórico: chance da meta, ano contra ano, retroativos
+    if hoje.year in cadastrados:
+        carregar.add(hoje.year)            # o ritmo do mês corrente
+    return {"ano": ano, "fechamento": fechamento, "carregar": tuple(sorted(carregar)), "aviso": aviso}
+
+
+def urls_das_planilhas(ns=None, anos=None):
+    """(caminho do Orçado, caminho do Realizado) dos anos pedidos -- um link
+    quando é um ano só, o caminho composto do app quando são vários. Os links
+    vêm da tabela EXERCICIOS do app.py; URL_ORCADO_<ANO> e URL_REALIZADO_<ANO>,
+    no ambiente, trocam o de um ano sem mexer no código. Sem `anos`, é o que o
+    briefing de hoje carregaria."""
+    ns = ns or carregar_funcoes_do_app()
+    if not anos:
+        anos = periodo_do_briefing(ns["EXERCICIOS"], datetime.now(ns["FUSO_BR"]).date())["carregar"]
+    orcados, realizados = {}, {}
+    for ano in anos:
+        cadastro = ns["EXERCICIOS"][ano]
+        orcados[ano] = os.environ.get(f"URL_ORCADO_{ano}") or ns["url_da_planilha"](cadastro["orcado"])
+        realizados[ano] = os.environ.get(f"URL_REALIZADO_{ano}") or ns["url_da_planilha"](cadastro["realizado"])
+    return ns["caminho_composto"](orcados), ns["caminho_composto"](realizados)
+
+
+def _mes_antes_de(coluna, ano, mes):
+    """A coluna "MM/AAAA" é de um mês ANTERIOR a (ano, mês)?"""
+    return (int(coluna[3:]), int(coluna[:2])) < (ano, mes)
+
+
 def montar_briefing(ns, hoje=None, aba=None, url_orc=None, url_real=None, url_fech=""):
     """Carrega as planilhas e devolve (fatos, itens_da_narrativa, contexto)."""
     hoje = hoje or datetime.now(ns["FUSO_BR"]).date()
     hoje_dados = hoje - timedelta(days=ns["DIAS_DEFASAGEM_DADOS"])
     aba = aba or os.environ.get("ABA_DRE", "DRE CONSOLIDADO")
-    url_orc = url_orc or urls_das_planilhas()[0]
-    url_real = url_real or urls_das_planilhas()[1]
+    periodo = periodo_do_briefing(ns["EXERCICIOS"], hoje)
+    ano_ref = periodo["ano"]
+    if not (url_orc and url_real):
+        url_orc, url_real = urls_das_planilhas(ns, periodo["carregar"])
 
     list_df_orc, list_df_real = ns["carregar_dados_abas"](url_orc, url_real, [aba])
     df_ref = next((d for d in list_df_real if d is not None and not d.empty), None)
     if df_ref is None:
         raise SystemExit(f"Não consegui ler a aba '{aba}' do Realizado.")
-    meses_cols = [f"{m:02d}/{hoje.year}" for m in range(1, 13)]
+    # Os meses do ANO DE REFERÊNCIA (os dos cartões e da narrativa) e, à
+    # parte, todos os meses carregados -- o histórico do ano anterior e o mês
+    # corrente, quando ele é de outro ano (janeiro).
+    meses_cols = [c for c in ns["colunas_do_exercicio"]((ano_ref,))]
     m_map = {n: c for n, c in zip(NOMES_MESES, meses_cols) if c in df_ref.columns}
-    cols_kpi = [c for c in m_map.values() if int(c[:2]) <= hoje.month]
+    meses_carregados = [c for c in ns["colunas_do_exercicio"](periodo["carregar"]) if c in df_ref.columns]
+    if periodo["fechamento"]:
+        cols_kpi = list(m_map.values())
+    else:
+        cols_kpi = [c for c in m_map.values() if int(c[:2]) <= hoje.month]
     if not cols_kpi:
-        raise SystemExit("A planilha não tem as colunas de mês deste ano.")
+        raise SystemExit(f"A planilha não tem as colunas de mês de {ano_ref}.")
     col_nome = "Nome" if "Nome" in df_ref.columns else df_ref.columns[0]
     linhas = list(df_ref[col_nome].dropna().unique().astype(str))
     gv = ns["get_valor_consolidado_multi"]
@@ -184,14 +257,21 @@ def montar_briefing(ns, hoje=None, aba=None, url_orc=None, url_real=None, url_fe
         return gv(list_df_orc if lado == "orc" else list_df_real, linha, cols,
                   exato_linha_sintetica=exato)
 
-    ritmo = ns["fatos_do_ritmo"](list_df_real, list_df_orc, cols_kpi, meses_cols, m_map, hoje_dados)
+    # O ritmo é do mês dos DADOS (hoje menos a defasagem). Em janeiro esse mês
+    # é do ano novo e não está no período (que é o ano fechado): entra à parte.
+    col_dados = f"{hoje_dados.month:02d}/{hoje_dados.year}"
+    cols_ritmo, m_map_ritmo = list(cols_kpi), dict(m_map)
+    if col_dados not in cols_ritmo and col_dados in df_ref.columns:
+        cols_ritmo.append(col_dados)
+        m_map_ritmo[NOMES_MESES[hoje_dados.month - 1]] = col_dados
+    ritmo = ns["fatos_do_ritmo"](list_df_real, list_df_orc, cols_ritmo, meses_carregados, m_map_ritmo, hoje_dados)
 
     pendencias, margem_proj = [], None
     if url_fech:
         df_fech, erro = ns["carregar_planilha_fechamento"](ns["url_csv_do_fechamento"](url_fech))
         if not erro and df_fech is not None and not df_fech.empty:
             d_rec, d_eb, pendencias = ns["_deltas_pendentes_do_fechamento"](
-                df_fech, cols_kpi, meses_cols, (hoje.year, hoje.month),
+                df_fech, cols_kpi, meses_carregados, (hoje.year, hoje.month),
                 lambda linha, col: gv(list_df_real, linha, [col]))
             # Margem sobre a receita BRUTA, a régua única dos percentuais do
             # painel (10/12/2026): o pendente derruba o EBITDA, não a bruta.
@@ -201,7 +281,10 @@ def montar_briefing(ns, hoje=None, aba=None, url_orc=None, url_real=None, url_fe
 
     col_corrente = f"{hoje.month:02d}/{hoje.year}"
     nome_corrente = next((n for n, c in m_map.items() if c == col_corrente), col_corrente)
-    rotulo = f"Acumulado YTD até {str(nome_corrente).capitalize()}"
+    if periodo["fechamento"]:
+        rotulo = f"Fechamento de {ano_ref} · Janeiro a Dezembro"
+    else:
+        rotulo = f"Acumulado YTD até {str(nome_corrente).capitalize()}"
     cols_fechados = [c for c in cols_kpi if c != col_corrente]
     # Quais lojas explicam o gap: uma aba por loja no mesmo Excel.
     lojas_gap = None
@@ -219,16 +302,32 @@ def montar_briefing(ns, hoje=None, aba=None, url_orc=None, url_real=None, url_fe
         valor, linhas, cols_kpi, col_corrente, nome_corrente,
         pendencias=pendencias, ritmo=ritmo, margem_proj=margem_proj, rotulo_periodo=rotulo,
         lojas_gap=lojas_gap, cols_ano_anterior=cols_ano_ant)
+    # Como os cartões do e-mail chamam o acumulado: "YTD" no ano em curso, o
+    # próprio ano quando o assunto é o ano fechado.
+    fatos["sufixo_acumulado"] = str(ano_ref) if periodo["fechamento"] else "YTD"
     itens = ns["montar_narrativa_executiva"](fatos)
-    # Sentinela de retroativos: fotografia dos meses fechados, comparada com a anterior.
-    foto = fotografar_fechados(valor, linhas_vigiadas(linhas, ns), cols_fechados, hoje)
-    itens += comparar_fotografias(foto, carregar_fotografia(), {v: k for k, v in m_map.items()},
+    if periodo["fechamento"] and not periodo["aviso"]:
+        itens.append({"rotulo": "Período", "tom": "neutro",
+                      "texto": (f"{hoje.year} ainda não tem mês fechado: até janeiro fechar, este e-mail acompanha o "
+                                f"fechamento de {ano_ref} e o ritmo de janeiro.")})
+    if periodo["aviso"]:
+        itens.append({"rotulo": "Atenção", "tom": "alerta", "texto": periodo["aviso"]})
+    # Sentinela de retroativos: fotografia dos meses fechados, comparada com a
+    # anterior. Entram TODOS os meses fechados carregados -- os do ano de
+    # referência e os do ano anterior: mexida num mês de 2026 feita em março de
+    # 2027 é exatamente o que ela existe para pegar.
+    cols_vigiados = [c for c in meses_carregados if _mes_antes_de(c, hoje.year, hoje.month)]
+    foto = fotografar_fechados(valor, linhas_vigiadas(linhas, ns), cols_vigiados, hoje)
+    com_ano = len({c[3:] for c in cols_vigiados}) > 1
+    nomes_vigiados = {c: NOMES_MESES[int(c[:2]) - 1] + (f"/{c[3:]}" if com_ano else "") for c in cols_vigiados}
+    itens += comparar_fotografias(foto, carregar_fotografia(), nomes_vigiados,
                                   ns.get("formata_valor_curto"), ns)
     # Meses FECHADOS: bateu (True) ou não (False) a receita orçada. É o gabarito
-    # do placar da chance.
+    # do placar da chance -- de todos os meses carregados, para o placar não
+    # zerar na virada do ano.
     resultado_por_mes = {}
-    for c in meses_cols:
-        if int(c[:2]) >= hoje.month:
+    for c in meses_carregados:
+        if not _mes_antes_de(c, hoje.year, hoje.month):
             continue
         o = gv(list_df_orc, "3 - Receita Operacional Liquida", [c])
         r_ = gv(list_df_real, "3 - Receita Operacional Liquida", [c])
@@ -236,7 +335,13 @@ def montar_briefing(ns, hoje=None, aba=None, url_orc=None, url_real=None, url_fe
             resultado_por_mes[c] = r_ >= o
     contexto = {"hoje": hoje, "hoje_dados": hoje_dados, "aba": aba, "rotulo": rotulo, "fotografia": foto,
                 "resultado_por_mes": resultado_por_mes, "list_df_real": list_df_real, "linhas": linhas,
-                "list_df_orc": list_df_orc, "meses_cols": meses_cols, "m_map": m_map}
+                "list_df_orc": list_df_orc, "meses_cols": meses_cols, "m_map": m_map,
+                # 30/12/2026: o período já resolvido, para quem monta em cima
+                # do briefing (alertas, pódio, board pack) não refazer a conta
+                # do ano -- e os caminhos das planilhas que ele usou.
+                "ano": ano_ref, "fechamento": periodo["fechamento"], "cols_kpi": cols_kpi,
+                "cols_fechados": cols_fechados, "col_corrente": col_corrente,
+                "meses_carregados": meses_carregados, "url_orc": url_orc, "url_real": url_real}
     return fatos, itens, contexto
 
 
@@ -347,15 +452,32 @@ def placar_da_chance(historico, resultado_por_mes, dia_corte=DIA_DE_CORTE_DO_PLA
             "detalhes": detalhes}
 
 
+def _ate_o_corte(coluna, ate_mes):
+    """O mês entra no gráfico? `ate_mes` é o corte: None (tudo), a coluna
+    "MM/AAAA" do último mês que entra (compara ano e mês -- é o que serve
+    quando há mais de um ano na série) ou, como antes, o número do mês."""
+    if ate_mes is None:
+        return True
+    if isinstance(ate_mes, str):
+        return (int(coluna[3:]), int(coluna[:2])) <= (int(ate_mes[3:]), int(ate_mes[:2]))
+    return int(coluna[:2]) <= int(ate_mes)
+
+
+def _rotulo_curto(nome):
+    """"JANEIRO" -> "Jan"; "JAN/27" -> "Jan/27" (o ano não se perde)."""
+    base, barra, ano = str(nome).partition("/")
+    return base.capitalize()[:3] + (barra + ano if barra else "")
+
+
 def series_mensais(ns, list_df_real, list_df_orc, meses_cols, m_map, ate_mes):
-    """Receita e EBITDA por mês, realizado e orçado, até `ate_mes` (1-12).
-    Alimenta os gráficos do board pack."""
+    """Receita e EBITDA por mês, realizado e orçado, até `ate_mes` (ver
+    _ate_o_corte). Alimenta os gráficos do board pack."""
     gv = ns["get_valor_consolidado_multi"]
     saida = {"rotulos": [], "rec_real": [], "rec_orc": [], "eb_real": [], "eb_orc": []}
     for nome, col in m_map.items():
-        if int(col[:2]) > ate_mes:
+        if not _ate_o_corte(col, ate_mes):
             continue
-        saida["rotulos"].append(nome.capitalize()[:3])
+        saida["rotulos"].append(_rotulo_curto(nome))
         saida["rec_real"].append(gv(list_df_real, "3 - Receita Operacional Liquida", [col]))
         saida["rec_orc"].append(gv(list_df_orc, "3 - Receita Operacional Liquida", [col]))
         saida["eb_real"].append(gv(list_df_real, "11 - EBITDA", [col]))
@@ -366,11 +488,6 @@ def series_mensais(ns, list_df_real, list_df_orc, meses_cols, m_map, ate_mes):
 # ---------------------------------------------------------------------------
 # DEPARTAMENTOS: o escopo de cada gestor, para alertas e board pack por área
 # ---------------------------------------------------------------------------
-def urls_das_planilhas():
-    return (os.environ.get("URL_ORCADO", URL_ORCADO_PADRAO),
-            os.environ.get("URL_REALIZADO", URL_REALIZADO_PADRAO))
-
-
 def ja_enviado_hoje(historico, hoje):
     """Idempotência do dia: o agendador do GitHub atrasa e às vezes falha, então
     há DOIS horários agendados; o segundo vê que já saiu e fica quieto."""
@@ -416,8 +533,16 @@ def fatos_do_departamento(valor, linhas, cols, col_corrente, nome, ns, rotulo_pe
     """Gasto realizado x orçado do departamento nos meses fechados, com o
     pódio de contas. `valor(lado, linha, cols, exato)` injetado, como sempre."""
     cols_fech = [c for c in cols if c != col_corrente] or list(cols)
+    # Linha de RESULTADO (receita, deduções, margens, EBITDA, resultados) não é
+    # gasto (30/12/2026). O escopo "RESTANTE" do ADM/Financeiro traz essas
+    # linhas junto, e aqui elas eram comparadas em módulo como se fossem custo:
+    # EBITDA ACIMA do orçado saía como "EBITDA passou do orçado", em alerta
+    # vermelho para o gestor. Ficam de fora do gasto, do pódio e das folgas.
+    eh_resultado = ns.get("_eh_linha_de_resultado") or (lambda _linha: False)
     itens = []
     for linha in linhas:
+        if eh_resultado(linha):
+            continue
         r = abs(valor("real", linha, cols_fech, True))
         o = abs(valor("orc", linha, cols_fech, True))
         if not r and not o:
@@ -471,9 +596,9 @@ def _lista_pt(partes):
 def series_departamento(valor, linhas, m_map, ate_mes):
     saida = {"rotulos": [], "gasto_real": [], "gasto_orc": []}
     for nome, col in m_map.items():
-        if int(col[:2]) > ate_mes:
+        if not _ate_o_corte(col, ate_mes):
             continue
-        saida["rotulos"].append(nome.capitalize()[:3])
+        saida["rotulos"].append(_rotulo_curto(nome))
         saida["gasto_real"].append(sum(abs(valor("real", l, [col], True)) for l in linhas))
         saida["gasto_orc"].append(sum(abs(valor("orc", l, [col], True)) for l in linhas))
     return saida
@@ -690,7 +815,9 @@ def assunto_do_briefing(fatos, hoje):
     if frase:
         partes.append(frase)
     r = fatos.get("ritmo")
-    if r:
+    # Mês sem receita lançada ainda não tem ritmo: fora do assunto (ver a
+    # narrativa, que diz isso com todas as letras).
+    if r and (r.get("rec_real") or r.get("pct")):
         partes.append(f"{str(r['mes']).capitalize()} a {r['pct']:.0f}% do ritmo")
     return " · ".join(partes)
 
@@ -734,10 +861,10 @@ def montar_email(itens, fatos, hoje, link_painel="", ns=None, logo_src="",
     cartoes = []
     if fatos.get("rec_real") is not None:
         sub, cor = _delta(fatos["rec_real"], fatos.get("rec_orc"))
-        cartoes.append(_cartao_kpi("Receita líquida YTD", fmt(fatos["rec_real"]), sub, cor, cor))
+        cartoes.append(_cartao_kpi(f"Receita líquida {fatos.get('sufixo_acumulado', 'YTD')}", fmt(fatos["rec_real"]), sub, cor, cor))
     if fatos.get("ebitda_real") is not None:
         sub, cor = _delta(fatos["ebitda_real"], fatos.get("ebitda_orc"))
-        cartoes.append(_cartao_kpi("EBITDA YTD", fmt(fatos["ebitda_real"]), sub, cor, cor))
+        cartoes.append(_cartao_kpi(f"EBITDA {fatos.get('sufixo_acumulado', 'YTD')}", fmt(fatos["ebitda_real"]), sub, cor, cor))
     if fatos.get("rec_bruta_real"):
         # EBITDA ÷ receita BRUTA: a mesma conta do cartão da Visão Geral.
         margem = fatos["ebitda_real"] / fatos["rec_bruta_real"] * 100
@@ -747,7 +874,13 @@ def montar_email(itens, fatos, hoje, link_painel="", ns=None, logo_src="",
         else:
             sub, cor = "sobre a receita bruta · realizada no período", CORES["apagado"]
         cartoes.append(_cartao_kpi("Margem EBITDA s/ rec. bruta", f"{pct(margem)}%", sub, CORES["marca"], cor))
-    if r:
+    if r and r.get("rec_real") == 0 and not r.get("pct"):
+        # Mês recém-aberto, sem receita na planilha: o cartão diz que falta o
+        # dado, em vez de um "0%" que leria como venda zero.
+        cartoes.append(_cartao_kpi(f"Ritmo de {str(r['mes']).capitalize()}", "—",
+                                   f"ainda sem receita lançada · dia {r['dia']} de {r['dias']}",
+                                   CORES["neutro"], CORES["apagado"]))
+    elif r:
         cor_r = (CORES["positivo"] if r["pct"] >= 100 else
                  CORES["alerta"] if r["pct"] >= 90 else CORES["negativo"])
         sub = f"do esperado · dia {r['dia']} de {r['dias']}"
@@ -777,7 +910,8 @@ def montar_email(itens, fatos, hoje, link_painel="", ns=None, logo_src="",
 
     # ---- barra de ritmo ----
     bloco_ritmo = ""
-    if r and r.get("rec_orc_prop") and r.get("data_dados"):
+    # (mês sem receita lançada não tem barra: o cartão acima já diz que falta o dado)
+    if r and r.get("rec_orc_prop") and r.get("data_dados") and (r.get("rec_real") or r.get("pct")):
         cheio = max(2, min(100, int(round(r["pct"]))))
         cor_r = (CORES["positivo"] if r["pct"] >= 100 else
                  CORES["alerta"] if r["pct"] >= 90 else CORES["negativo"])

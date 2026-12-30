@@ -15,8 +15,7 @@ import os
 import sys
 
 from briefing import (CID_LOGO, CORES, FONTE, DIAS_SEMANA, carregar_funcoes_do_app, emails_do_departamento,
-                      enviar_email, lojas_do_departamento, lojas_oficiais, moldura_email, montar_briefing,
-                      urls_das_planilhas)
+                      enviar_email, lojas_do_departamento, lojas_oficiais, moldura_email, montar_briefing)
 
 
 def ranking_das_lojas(ns, dados_por_loja, ritmo, cols_fechados):
@@ -107,17 +106,28 @@ def montar_email_podio(ranking, ritmo, hoje, link="", logo_src="", ns=None, dest
 def main(argv):
     ns = carregar_funcoes_do_app()
     fatos, _itens, ctx = montar_briefing(ns, url_fech=os.environ.get("FECHAMENTO_CSV_URL", ""))
-    url_orc, url_real = urls_das_planilhas()
+    # Planilhas e meses fechados são os que o briefing já resolveu
+    # (30/12/2026): em janeiro os meses fechados são os do ano anterior, e o
+    # ritmo é o de janeiro, lido da planilha do ano novo.
+    url_orc, url_real = ctx["url_orc"], ctx["url_real"]
     lojas = lojas_oficiais(ns)
     hoje = ctx["hoje"]
-    cols_fech = [c for c in ctx["m_map"].values() if int(c[:2]) < hoje.month]
+    cols_fech = list(ctx["cols_fechados"])
     nomes_fech = [n for n, c in ctx["m_map"].items() if c in cols_fech]
     periodo_fechado = (f"{nomes_fech[0][:3].lower()}–{nomes_fech[-1][:3].lower()}" if len(nomes_fech) > 1
                        else (nomes_fech[0][:3].lower() if nomes_fech else ""))
+    if periodo_fechado and ctx["ano"] != hoje.year:
+        periodo_fechado += f"/{ctx['ano']}"          # "jan–dez/2026": o EBITDA é do ano que fechou
     dados = ns["carregar_dados_por_loja"](url_orc, url_real, lojas)
     ranking = ranking_das_lojas(ns, dados, fatos.get("ritmo"), cols_fech)
     if not ranking:
         raise SystemExit("Nenhuma loja com dados.")
+    if not any(r["rec_mes"] for r in ranking):
+        # Mês recém-aberto, sem receita lançada (a primeira segunda de janeiro,
+        # antes da DRE do mês chegar): todo mundo sairia com 0% e uma loja
+        # "liderando" sem ter vendido. Melhor não mandar.
+        print("Ainda não há receita lançada no mês do ritmo: pódio não enviado.")
+        return
     logo_b64 = str(ns.get("LOGO_BEEA_B64") or "")
     logo_src = f"cid:{CID_LOGO}" if logo_b64 else ""
     link = os.environ.get("LINK_PAINEL", "")

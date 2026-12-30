@@ -2019,7 +2019,11 @@ def _eh_url(caminho):
     return str(caminho).lower().startswith(("http://", "https://"))
 
 
-@st.cache_resource(ttl=None, max_entries=4, show_spinner=False)
+# max_entries (30/12/2026): de 4 para 8. Cada ano tem duas planilhas, e quem
+# olha 2026 + 2027 usa as quatro ao mesmo tempo -- com teto de 4, a Controladoria
+# num exercício e a TV noutro se expulsavam e baixavam tudo de novo a cada
+# clique. São os arquivos como vieram do Drive (uns 13 MB os quatro de hoje).
+@st.cache_resource(ttl=None, max_entries=8, show_spinner=False)
 def bytes_da_planilha(path):
     """Os bytes de UMA planilha, baixados (ou lidos do disco) uma vez só.
 
@@ -2049,15 +2053,466 @@ def _abrir_excel(path):
     return pd.ExcelFile(io.BytesIO(dados))
 
 
+# ---------------------------------------------------------------------------
+# EXERCÍCIOS -- cada ano tem o SEU par de planilhas (30/12/2026)
+# ---------------------------------------------------------------------------
+# Até 2026 o painel lia UM Orçado e UM Realizado, e o ano estava escrito no
+# código em vários lugares. Com 2027 cada ano passou a ter as suas duas
+# planilhas, em arquivos separados, e o painel escolhe o que ler pelo
+# EXERCÍCIO -- uma tupla de anos:
+#     (2026,)         só 2026: as duas planilhas de 2026, doze meses;
+#     (2027,)         só 2027: as duas de 2027, doze meses;
+#     (2026, 2027)    os dois JUNTOS: as quatro planilhas, vinte e quatro
+#                     meses, cada mês lido da planilha do seu ano.
+# Ano novo = uma entrada nova aqui embaixo. Os meses, os rótulos, o seletor da
+# barra lateral, a TV e os e-mails (o briefing.py extrai esta tabela) saem
+# todos dela. O que vai em cada entrada: o ID do arquivo no Google Drive (o
+# trecho entre /d/ e /edit do link) e, para rodar na máquina sem internet, a
+# pasta e o nome dos arquivos.
+EXERCICIOS = {
+    2026: {
+        "orcado": "1x68Eg_6LlSKeFJEGmfhyBfcGgheSrVsl",
+        "realizado": "12I0vGpYU_KNhGxAHOMHWAQu3Xkz_EsUZ",
+        "pasta_local": (r"G:\Meu Drive\Grupo B&A\Escritorio\Financeiro\COORDENAÇÃO FINANCEIRA"
+                        r"\ORÇAMENTO\ORÇAMENTO 2026\CONTROLADORIA"),
+        "arquivo_orcado": "ORCAMENTO 2026 - REV.1.xlsx",
+        "arquivo_realizado": "REALIZADO 2026.xlsx",
+    },
+    2027: {
+        "orcado": "1IScw_Eqcz0oX0G5kSEoWLT46ccBhitp3",
+        "realizado": "1ctmwzhpjUK2d8gzAh6gUHVSN_JDZbspo",
+        "pasta_local": (r"G:\Drives compartilhados\REPOSITÓRIO CORPORATIVO - GRUPO BEEA\02_DIRETORIA"
+                        r"\BUDGET PLANNING\Orçamento\2027\CONTROLADORIA"),
+        "arquivo_orcado": "ORÇAMENTO 2027 - RASCUNHO REV.4.xlsx",
+        "arquivo_realizado": "REALIZADO 2027.xlsx",
+    },
+}
+
+NOMES_DOS_MESES = (
+    "JANEIRO", "FEVEREIRO", "MARÇO", "ABRIL", "MAIO", "JUNHO",
+    "JULHO", "AGOSTO", "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO",
+)
+
+# Abas auxiliares/de referência: usadas para buscar dados (DE_PARA de loja x
+# centro de custo, lançamentos do DIÁRIO, mapeamento de plano de contas x
+# linha da DRE etc.), mas que NÃO são lojas/unidades -- por isso nunca devem
+# aparecer no filtro de lojas do painel nem do relatório.
+ABAS_QUE_NAO_SAO_UNIDADE = (
+    "Sint Ebt loja", "CONS 25X26 V.1", "CONS 25X26 V.2",
+    "DE_PARA", "DIÁRIO", "DIARIO", "DRE_MENSAL", "Tabela_Contas", "Tabela_Lojas",
+)
+
+# Num exercício de mais de um ano o "caminho" das planilhas continua sendo UM
+# texto -- "2026::<link> || 2027::<link>" -- e não uma lista. É de propósito:
+# o caminho atravessa o painel inteiro como argumento dos carregadores e chave
+# dos caches, e continuar texto deixa cada assinatura como estava. Quem abre o
+# caminho (os três leitores abaixo) é quem sabe desmontá-lo.
+SEPARADOR_DE_EXERCICIOS = " || "
+# Coluna que o leitor acrescenta quando EMPILHA a mesma aba de vários anos
+# (DIÁRIO, DRE_MENSAL, tabelas): diz de qual planilha veio cada linha.
+COLUNA_DO_EXERCICIO = "_exercicio"
+# Linha da DRE: número hierárquico, hífen e nome ("8.3.1 - Salários"). É mais
+# estrito que o _numero_linha_dre de propósito: existe plano de contas que
+# começa com dígito ("13º Salário") e ele não pode passar por linha 13. É o
+# mesmo padrão que o gerador do orçamento usa para separar linha de plano na
+# planilha modelo (morava lá embaixo, na seção 7.10; subiu para cá porque os
+# leitores de planilha rodam antes).
+PADRAO_LINHA_DRE = re.compile(r"^\s*\d+(\.\d+)*\s*[-–]\s")
+
+
+def anos_com_planilha():
+    """Os anos que têm planilha cadastrada em EXERCICIOS, em ordem."""
+    return sorted(EXERCICIOS)
+
+
+def normalizar_exercicio(valor):
+    """Qualquer jeito de dizer o exercício -- (2026, 2027), [2027], 2027,
+    "2027", "2026+2027", "2026 + 2027", "2026,2027" -- vira a tupla ordenada
+    dos anos que TÊM planilha. Ano sem planilha cai fora; se não sobrar
+    nenhum, devolve None e quem chamou decide o padrão."""
+    if isinstance(valor, bool):
+        candidatos = []
+    elif isinstance(valor, (int, float)):
+        candidatos = [valor]
+    elif isinstance(valor, str):
+        candidatos = re.findall(r"\d{4}", valor)
+    elif isinstance(valor, (list, tuple, set, frozenset)):
+        candidatos = list(valor)
+    else:
+        candidatos = []
+    anos = set()
+    for candidato in candidatos:
+        try:
+            ano = int(candidato)
+        except (TypeError, ValueError):
+            continue
+        if ano in EXERCICIOS:
+            anos.add(ano)
+    return tuple(sorted(anos)) or None
+
+
+def exercicio_padrao(hoje_dados):
+    """O exercício em que o painel abre: o ano da DATA DOS DADOS (hoje menos a
+    defasagem dos lançamentos), limitado aos anos que têm planilha. Nos
+    primeiros dias de janeiro o que está chegando ainda é dezembro -- o painel
+    continua no ano que fecha e passa sozinho para o novo quando os
+    lançamentos de janeiro começam a entrar."""
+    anos = anos_com_planilha()
+    alvo = min(max(int(hoje_dados.year), anos[0]), anos[-1])
+    return (max(a for a in anos if a <= alvo),)
+
+
+def exercicio_com_historico(exercicio):
+    """O exercício mais o ano ANTERIOR ao primeiro dele, se esse ano tem
+    planilha. É de onde sai o histórico para o que compara com o passado --
+    chance de bater a meta, ano contra ano, anomalias, revisão de lançamentos.
+    Em janeiro o ano novo ainda não tem passado nenhum: sem isto, essas
+    leituras ficariam mudas até abril. O PERÍODO da tela não muda: os meses,
+    os acumulados e os totais continuam sendo só os do exercício."""
+    exercicio = tuple(exercicio)
+    anterior = exercicio[0] - 1
+    return ((anterior,) + exercicio) if anterior in EXERCICIOS else exercicio
+
+
+def opcoes_de_exercicio():
+    """As escolhas do seletor: cada ano sozinho, depois cada par de anos
+    vizinhos e, havendo mais de dois anos, todos juntos."""
+    anos = anos_com_planilha()
+    opcoes = [(a,) for a in anos]
+    opcoes += [(a, b) for a, b in zip(anos, anos[1:]) if b == a + 1]
+    if len(anos) > 2:
+        opcoes.append(tuple(anos))
+    return opcoes
+
+
+def rotulo_do_exercicio(exercicio):
+    """(2026,) -> "2026"; (2026, 2027) -> "2026 + 2027". Um ano solto (2026)
+    ou um rótulo já pronto ("2026 + 2027") voltam como texto, sem desmontar:
+    é a função que o seletor usa para escrever as opções, e ela não pode
+    estranhar o que recebe."""
+    if isinstance(exercicio, str):
+        return exercicio
+    if isinstance(exercicio, (int, float)):
+        return str(int(exercicio))
+    return " + ".join(str(ano) for ano in (exercicio or ()))
+
+
+def rotulo_do_periodo_completo(exercicio):
+    """O nome da terceira opção do período: o ano inteiro de um exercício
+    simples, ou tudo o que o exercício de mais de um ano cobre."""
+    if len(exercicio or ()) <= 1:
+        return f"ANO COMPLETO ({rotulo_do_exercicio(exercicio)})"
+    return f"PERÍODO COMPLETO ({rotulo_do_exercicio(exercicio)})"
+
+
+def colunas_do_exercicio(exercicio):
+    """As colunas de mês ("MM/AAAA") do exercício, em ordem de calendário."""
+    return [f"{mes:02d}/{ano}" for ano in exercicio for mes in range(1, 13)]
+
+
+def rotulos_dos_meses(colunas, com_ano=False):
+    """O rótulo de cada coluna de mês. Num exercício de um ano só é o nome do
+    mês, como sempre foi ("JANEIRO"). Com mais de um ano o nome sozinho fica
+    ambíguo -- há dois janeiros -- e o rótulo leva o ano: "JAN/26", "JAN/27"."""
+    rotulos = []
+    for coluna in colunas:
+        nome = NOMES_DOS_MESES[int(str(coluna)[:2]) - 1]
+        rotulos.append(f"{nome[:3]}/{str(coluna)[-2:]}" if com_ano else nome)
+    return rotulos
+
+
+def rotulo_curto_do_mes(rotulo):
+    """Três letras para eixo de gráfico e botão, sem perder o ano quando ele
+    existe: "JANEIRO" -> "Jan"; "JAN/27" -> "Jan/27"."""
+    nome, barra, ano = str(rotulo).partition("/")
+    return nome.capitalize()[:3] + (barra + ano if barra else "")
+
+
+def coluna_do_mes(data):
+    """A coluna ("MM/AAAA") do mês de uma data."""
+    return f"{data.month:02d}/{data.year}"
+
+
+def indice_do_mes_de_referencia(colunas, hoje):
+    """Em qual mês da lista o painel abre: o último que já começou. Se o mês
+    corrente está na lista, é ele; num exercício já encerrado é dezembro (quem
+    abre 2026 em março de 2027 quer o ano fechado, não janeiro); num exercício
+    que ainda não começou, o primeiro mês."""
+    hoje_chave = (hoje.year, hoje.month)
+    comecados = [i for i, c in enumerate(colunas) if (int(c[3:]), int(c[:2])) <= hoje_chave]
+    return comecados[-1] if comecados else 0
+
+
+def colunas_do_ano(colunas, ano):
+    """Só os meses daquele ano, na ordem em que estão."""
+    return [c for c in colunas if str(c)[3:] == str(ano)]
+
+
+def colunas_acumuladas_ate(colunas, coluna_final):
+    """O acumulado do ANO até o mês (YTD): os meses do mesmo ano de
+    `coluna_final`, do primeiro até ele. Num exercício de dois anos, "até
+    fevereiro de 2027" são janeiro e fevereiro de 2027 -- 2026 fica de fora."""
+    saida = []
+    for coluna in colunas:
+        if str(coluna)[3:] == str(coluna_final)[3:]:
+            saida.append(coluna)
+        if coluna == coluna_final:
+            break
+    return saida
+
+
+def legenda_do_periodo(colunas, todas):
+    """A legenda de um recorte de meses, pelo que ele é: um mês
+    ("Março/2027"); o acumulado do ano ("Acumulado até Março/2027" -- de
+    janeiro até ali, sem buraco); ou um recorte qualquer ("5 meses ·
+    Novembro/2026 a Março/2027"; o ano do primeiro só aparece quando é
+    outro). `todas` são os meses disponíveis, para saber o que é acumulado."""
+    colunas = list(colunas)
+    if not colunas:
+        return "Sem dados"
+
+    def _nome(coluna):
+        return NOMES_DOS_MESES[int(coluna[:2]) - 1].capitalize()
+
+    primeiro, ultimo = colunas[0], colunas[-1]
+    if len(colunas) == 1:
+        return f"{_nome(ultimo)}/{ultimo[3:]}"
+    if colunas == colunas_acumuladas_ate(list(todas), ultimo):
+        return f"Acumulado até {_nome(ultimo)}/{ultimo[3:]}"
+    inicio = _nome(primeiro) + (f"/{primeiro[3:]}" if primeiro[3:] != ultimo[3:] else "")
+    return f"{len(colunas)} meses · {inicio} a {_nome(ultimo)}/{ultimo[3:]}"
+
+
+def meses_decorridos_do_ano(colunas, ano, hoje):
+    """Os meses daquele ano que já começaram: todos, num ano encerrado; de
+    janeiro ao mês corrente, no ano em curso; nenhum, num ano futuro."""
+    return [c for c in colunas_do_ano(colunas, ano) if (int(c[3:]), int(c[:2])) <= (hoje.year, hoje.month)]
+
+
+def meses_fechados_do_ano(colunas, ano, hoje):
+    """Os meses daquele ano que já TERMINARAM (o mês corrente fica de fora)."""
+    return [c for c in colunas_do_ano(colunas, ano) if (int(c[3:]), int(c[:2])) < (hoje.year, hoje.month)]
+
+
+def meses_depois_de(colunas, coluna_de_referencia):
+    """Os meses ("MM/AAAA") da lista que vêm DEPOIS do mês de referência, na
+    ordem em que estão. O que não tem cara de mês não entra, e sem uma
+    referência que seja mês a resposta é nenhum."""
+    def _ordem(coluna):
+        achado = re.match(r"^(\d{2})/(\d{4})$", str(coluna).strip())
+        return (int(achado.group(2)), int(achado.group(1))) if achado else None
+
+    referencia = _ordem(coluna_de_referencia)
+    if referencia is None:
+        return []
+    return [c for c in colunas if (_ordem(c) or referencia) > referencia]
+
+
+def meses_que_nao_comecaram(colunas, hoje):
+    """Os meses da lista que ainda não tiveram um dia sequer: os posteriores
+    ao mês de `hoje`.
+
+    Até 2026 o período padrão do painel nunca passava do mês corrente. Com os
+    exercícios ele passa -- 2027 aberto em dezembro de 2026, "2026 + 2027" no
+    período completo --, e um mês futuro NÃO é mês fechado: tem o orçado
+    inteiro e realizado nenhum. Quem compara "o que aconteceu" ou "o ritmo até
+    hoje" tira esses meses da conta antes."""
+    return meses_depois_de(colunas, coluna_do_mes(hoje))
+
+
+RESSALVA_PERIODO_NAO_COMECOU = " · período ainda não começou"
+
+
+def ressalva_do_ritmo(colunas_periodo, hoje, rotulos=None):
+    """O que o título dos alertas acrescenta quando o período alcança meses
+    que ainda não começaram: os alertas medem o ritmo ATÉ HOJE e esses meses
+    ficam fora -- e o leitor precisa saber, porque os cartões logo abaixo
+    somam o período inteiro. `rotulos` é {coluna: nome do mês na tela}.
+    Devolve "" quando o período não passa do mês corrente (o caso de sempre)."""
+    futuros = meses_que_nao_comecaram(colunas_periodo, hoje)
+    if not futuros:
+        return ""
+    iniciados = [c for c in colunas_periodo if c not in futuros]
+    if not iniciados:
+        return RESSALVA_PERIODO_NAO_COMECOU
+    return f" · ritmo até {(rotulos or {}).get(iniciados[-1], iniciados[-1])}"
+
+
+def ano_de_referencia(colunas_do_periodo, exercicio, hoje_dados, periodo_completo=False):
+    """O ano das visões que são ANUAIS por natureza (forecast do ano,
+    projeção, integridade, rascunho). Exercício de um ano: é ele. Exercício
+    de mais de um ano: o ano do último mês do período escolhido; no período
+    completo -- ou sem período --, o ano em curso pela data dos dados,
+    limitado aos anos do exercício."""
+    if len(exercicio) == 1:
+        return exercicio[0]
+    if periodo_completo or not colunas_do_periodo:
+        return min(max(int(hoje_dados.year), exercicio[0]), exercicio[-1])
+    return int(str(colunas_do_periodo[-1])[3:])
+
+
+def data_de_referencia_no_ano(ano, hoje):
+    """`hoje` levado para dentro do ano pedido: o próprio dia, se o ano é o de
+    hoje; 31 de dezembro, num ano já encerrado; 1º de janeiro, num ano que
+    ainda não começou. Serve às telas que raciocinam pelo "semestre corrente"
+    de um ano que pode não ser o do calendário -- olhando 2026 em fevereiro de
+    2027, o semestre que interessa é o segundo de 2026."""
+    ano = int(ano)
+    if hoje.year == ano:
+        return hoje
+    return hoje.replace(year=ano, month=12, day=31) if hoje.year > ano else hoje.replace(year=ano, month=1, day=1)
+
+
+def fracao_do_ano_decorrida(ano, hoje):
+    """Quanto daquele ano já passou em `hoje`, de 0 a 1: ano encerrado vale 1
+    e ano que não começou vale 0 -- o dia do ano de hoje só serve para o ano
+    de hoje."""
+    if hoje.year > int(ano):
+        return 1.0
+    if hoje.year < int(ano):
+        return 0.0
+    return hoje.timetuple().tm_yday / pd.Timestamp(year=int(ano), month=12, day=31).dayofyear
+
+
+def url_da_planilha(id_do_arquivo):
+    """O link que baixa a planilha do Drive inteira, em .xlsx."""
+    return f"https://docs.google.com/spreadsheets/d/{id_do_arquivo}/export?format=xlsx"
+
+
+def caminho_composto(caminhos_por_ano):
+    """{2026: caminho, 2027: caminho} -> "2026::caminho || 2027::caminho".
+    Com um ano só devolve o caminho puro, sem marca: o exercício simples
+    trafega exatamente como antes de existirem exercícios."""
+    por_ano = sorted(caminhos_por_ano.items())
+    if len(por_ano) == 1:
+        return por_ano[0][1]
+    return SEPARADOR_DE_EXERCICIOS.join(f"{ano}::{caminho}" for ano, caminho in por_ano)
+
+
+def partes_do_caminho(path):
+    """[(ano, caminho)] de um caminho de planilha. O caminho simples devolve
+    um item só, com ano None (não há o que separar)."""
+    texto = str(path)
+    if SEPARADOR_DE_EXERCICIOS not in texto:
+        return [(None, path)]
+    partes = []
+    for pedaco in texto.split(SEPARADOR_DE_EXERCICIOS):
+        achado = re.match(r"^(\d{4})::(.+)$", pedaco.strip())
+        partes.append((int(achado.group(1)), achado.group(2)) if achado else (None, pedaco.strip()))
+    return partes
+
+
+def so_linhas_da_dre(df):
+    """A aba só com as LINHAS DA DRE (as numeradas: "8.3.1 - Salários").
+
+    As planilhas de 2027 trazem, embaixo de cada linha, os planos de contas
+    que a compõem (e linhas em branco e um "% EBITDA" no rodapé). O painel
+    inteiro foi escrito para a aba de 2026, que só tem as 202 linhas da DRE:
+    várias contas procuram a linha pelo nome CONTIDO no texto, e um plano
+    chamado "Aluguel" entraria na soma da linha "Aluguel" e dobraria o valor.
+    Aqui a aba de 2027 fica com a mesma cara da de 2026. Para 2026 não muda
+    nada, e o que não é aba da DRE volta intacto: sem coluna de mês
+    ("MM/AAAA") ou sem nenhuma linha numerada, não há o que filtrar -- um
+    centro de custo "6039 - MARECHAL" também começa com número e hífen."""
+    if df is None or df.empty or not len(df.columns):
+        return df
+    if not any(re.fullmatch(r"\d{2}/\d{4}", str(c)) for c in df.columns):
+        return df
+    col_nome = "Nome" if "Nome" in df.columns else df.columns[0]
+    eh_linha = [bool(PADRAO_LINHA_DRE.match(str(v))) for v in df[col_nome].tolist()]
+    if not any(eh_linha) or all(eh_linha):
+        return df
+    return df[eh_linha].reset_index(drop=True)
+
+
+def juntar_abas_dos_exercicios(tabelas):
+    """A mesma aba da DRE lida da planilha de cada ano, numa tabela só: uma
+    linha por linha da DRE e as colunas de mês de todos os anos, cada uma
+    vinda da planilha do seu ano. `tabelas` vem em ordem de ano.
+
+    As linhas casam pelo NOME (sem contar espaços nem maiúsculas), que é como
+    o painel inteiro procura uma linha. A ordem é a da planilha mais nova --
+    é a estrutura que vale daqui para a frente --, e linha que só existe num
+    ano antigo entra logo depois da vizinha de cima. Onde um ano não tem a
+    linha, os meses dele ficam vazios (valem zero nas contas).
+
+    Só o nome e os meses sobrevivem: "Total" e as colunas soltas à direita são
+    de cada arquivo e não fazem sentido somadas."""
+    tabelas = [t for t in tabelas if t is not None and not t.empty and len(t.columns)]
+    if not tabelas:
+        return pd.DataFrame()
+    if len(tabelas) == 1:
+        return tabelas[0]
+
+    def _chave(nome, vistos):
+        base = re.sub(r"\s+", " ", str(nome).strip().lower())
+        vistos[base] = vistos.get(base, 0) + 1
+        return (base, vistos[base])          # a 2ª linha de mesmo nome casa com a 2ª do outro ano
+
+    lidas = []
+    for tabela in tabelas:
+        col_nome = "Nome" if "Nome" in tabela.columns else tabela.columns[0]
+        vistos, chaves = {}, []
+        nomes = tabela[col_nome].tolist()
+        for nome in nomes:
+            chaves.append(_chave(nome, vistos))
+        meses = [c for c in tabela.columns if re.fullmatch(r"\d{2}/\d{4}", str(c))]
+        lidas.append({"col_nome": col_nome, "chaves": chaves, "nomes": dict(zip(chaves, nomes)),
+                      "posicao": {k: i for i, k in enumerate(chaves)}, "meses": meses, "tabela": tabela})
+
+    ordem = list(lidas[-1]["chaves"])
+    presentes = set(ordem)
+    for lida in reversed(lidas[:-1]):
+        anterior = None
+        for chave in lida["chaves"]:
+            if chave not in presentes:
+                ordem.insert(ordem.index(anterior) + 1 if anterior is not None else 0, chave)
+                presentes.add(chave)
+            anterior = chave
+
+    saida = {}
+    nomes_finais = {}
+    for lida in lidas:                       # a mais nova por último: o nome dela prevalece
+        nomes_finais.update(lida["nomes"])
+    saida[lidas[-1]["col_nome"]] = [nomes_finais[k] for k in ordem]
+    colunas_de_mes = {}
+    for lida in lidas:
+        for mes in lida["meses"]:
+            valores = pd.to_numeric(lida["tabela"][mes], errors="coerce").to_numpy(dtype=float)
+            colunas_de_mes[str(mes)] = [valores[lida["posicao"][k]] if k in lida["posicao"] else float("nan")
+                                        for k in ordem]
+    for mes in sorted(colunas_de_mes, key=lambda c: (int(c[3:]), int(c[:2]))):
+        saida[mes] = colunas_de_mes[mes]
+    return pd.DataFrame(saida)
+
+
 def ler_aba_excel(path, nomes_possiveis):
     """A primeira aba da planilha cujo nome está em `nomes_possiveis`, ou None
     se nenhuma existe. Abre a planilha (dos bytes em cache) uma vez e olha a
     lista de abas, em vez de tentar ler nome por nome -- que, com link do
-    Google, era um download por tentativa."""
+    Google, era um download por tentativa.
+
+    Num exercício de mais de um ano (30/12/2026) a aba é lida da planilha de
+    CADA ano e empilhada, com a coluna COLUNA_DO_EXERCICIO dizendo de qual
+    planilha veio cada linha -- é o que serve para DIÁRIO, DRE_MENSAL e as
+    tabelas auxiliares, que são listas e não uma DRE. O que fazer com a marca
+    (cortar o que não é do ano, tirar repetidos) é de quem pediu."""
     try:
         with _planilha_aberta(path) as livro:
             if livro is None:
                 return None
+            if isinstance(livro, list):
+                pedacos = []
+                for ano, livro_do_ano in livro:
+                    for nome in nomes_possiveis:
+                        if nome in livro_do_ano.sheet_names:
+                            pedaco = pd.read_excel(livro_do_ano, sheet_name=nome)
+                            pedaco[COLUNA_DO_EXERCICIO] = ano
+                            pedacos.append(pedaco)
+                            break
+                if not pedacos:
+                    return None
+                return pd.concat(pedacos, ignore_index=True, sort=False)
             for nome in nomes_possiveis:
                 if nome in livro.sheet_names:
                     return pd.read_excel(livro, sheet_name=nome)
@@ -2077,17 +2532,32 @@ def _planilha_aberta(path):
     mais provável do "Oh não" que só voltava reiniciando o app.
 
     Se o arquivo não abrir, devolve None e quem chama trata como aba
-    inexistente, que é o comportamento de sempre."""
-    livro = None
+    inexistente, que é o comportamento de sempre.
+
+    Caminho de mais de um ano (30/12/2026): devolve uma LISTA de
+    (ano, planilha), uma por ano que abriu. Lista, e não uma classe, porque o
+    briefing extrai do app só funções e constantes; quem recebe a lista são
+    só ler_aba_excel e _ler_aba_ou_vazio, que sabem juntar os anos."""
+    abertos = []
     try:
-        livro = _abrir_excel(path)
-        yield livro
+        partes = partes_do_caminho(path)
+        if len(partes) > 1:
+            for ano, caminho_do_ano in partes:
+                try:
+                    abertos.append((ano, _abrir_excel(caminho_do_ano)))
+                except Exception:
+                    continue                 # o ano que não abriu fica de fora; os outros valem
+            yield (list(abertos) or None)
+        else:
+            livro = _abrir_excel(path)
+            abertos.append((None, livro))
+            yield livro
     except Exception:
         yield None
     finally:
-        if livro is not None:
+        for _ano, aberto in abertos:
             try:
-                livro.close()
+                aberto.close()
             except Exception:
                 pass
 
@@ -2099,69 +2569,102 @@ def _ler_aba_ou_vazio(path_ou_livro, aba, colunas_modelo=None):
     Se a aba não existir naquele arquivo específico (ex.: loja nova que só
     tem aba no Realizado, ainda sem aba correspondente no Orçado), retorna um
     DataFrame vazio com as mesmas colunas do modelo de referência, em vez de
-    derrubar a loja inteira do relatório/painel."""
+    derrubar a loja inteira do relatório/painel.
+
+    30/12/2026: a aba volta só com as linhas da DRE (so_linhas_da_dre) e,
+    quando o que chega é a lista de planilhas de vários anos, com os meses de
+    todos eles lado a lado (juntar_abas_dos_exercicios)."""
     if path_ou_livro is None:
         return pd.DataFrame(columns=colunas_modelo) if colunas_modelo is not None else pd.DataFrame()
     try:
         # pd.ExcelFile tem __fspath__ e passaria por caminho: o teste é pelo tipo.
         if isinstance(path_ou_livro, pd.ExcelFile):
-            return pd.read_excel(path_ou_livro, sheet_name=aba)
+            return so_linhas_da_dre(pd.read_excel(path_ou_livro, sheet_name=aba))
+        if isinstance(path_ou_livro, list):
+            por_ano = []
+            for _ano, livro_do_ano in path_ou_livro:
+                if aba in livro_do_ano.sheet_names:
+                    por_ano.append(so_linhas_da_dre(pd.read_excel(livro_do_ano, sheet_name=aba)))
+            junta = juntar_abas_dos_exercicios(por_ano)
+            if junta.empty and not len(junta.columns):
+                raise ValueError("aba não existe em nenhum dos anos")
+            return junta
         with _planilha_aberta(path_ou_livro) as livro:
             if livro is None:
                 raise ValueError("planilha não abriu")
-            return pd.read_excel(livro, sheet_name=aba)
+            return _ler_aba_ou_vazio(livro, aba, colunas_modelo)
     except Exception:
         if colunas_modelo is not None:
             return pd.DataFrame(columns=colunas_modelo)
         return pd.DataFrame()
 
 
-@st.cache_resource(ttl=None)
-def obter_caminhos_excel():
-    url_orc = "https://docs.google.com/spreadsheets/d/1x68Eg_6LlSKeFJEGmfhyBfcGgheSrVsl/export?format=xlsx"
-    url_real = "https://docs.google.com/spreadsheets/d/12I0vGpYU_KNhGxAHOMHWAQu3Xkz_EsUZ/export?format=xlsx"
+def _abas_da_planilha(caminho):
+    """Os nomes das abas de uma planilha. Se ela não abrir, o erro sobe: é
+    aqui que o painel descobre que um link ou arquivo não está acessível."""
+    livro = _abrir_excel(caminho)
+    try:
+        return list(livro.sheet_names)
+    finally:
+        try:
+            livro.close()
+        except Exception:
+            pass
 
-    caminho_base = r"G:\Meu Drive\Grupo B&A\Escritorio\Financeiro\COORDENAÇÃO FINANCEIRA\ORÇAMENTO\ORÇAMENTO 2026\CONTROLADORIA"
-    path_orc_local = os.path.join(caminho_base, "ORCAMENTO 2026 - REV.1.xlsx")
-    path_real_local = os.path.join(caminho_base, "REALIZADO 2026.xlsx")
 
+def _planilhas_do_ano(ano):
+    """(caminho do Orçado, caminho do Realizado, abas) de UM ano. Em produção
+    os caminhos são os links do Drive; se o Orçado não baixar (rodando na
+    máquina, sem internet), valem os arquivos da pasta local e, por último, o
+    nome do arquivo na pasta do app.
+
+    IMPORTANTE: a lista de abas/lojas disponíveis precisa ser a UNIÃO das abas
+    dos dois arquivos (Orçado e Realizado), e não só do Orçado. Uma loja nova
+    (ex.: "LJ ASSAI 23157") pode já existir como aba no Realizado mas ainda
+    não ter sido criada no Orçado -- se olharmos só para o Orçado, essa loja
+    nunca aparece em lugar nenhum do painel nem do relatório, mesmo tendo
+    dados reais lançados. Mantemos a ORDEM das abas do Orçado primeiro (para
+    não bagunçar o layout já existente) e acrescentamos ao final quaisquer
+    abas que só existam no Realizado."""
+    cadastro = EXERCICIOS[ano]
+    caminho_orc = url_da_planilha(cadastro["orcado"])
+    caminho_real = url_da_planilha(cadastro["realizado"])
     # Os bytes baixados aqui ficam em bytes_da_planilha: todo leitor do app
     # lê desta mesma cópia, sem baixar de novo (30/10/2026).
     try:
-        xls_orc = _abrir_excel(url_orc)
-        path_orc = url_orc
-        path_real = url_real
+        abas_orc = _abas_da_planilha(caminho_orc)
     except Exception:
-        path_orc = path_orc_local if os.path.exists(path_orc_local) else "ORCAMENTO 2026 - REV.1.xlsx"
-        path_real = path_real_local if os.path.exists(path_real_local) else "REALIZADO 2026.xlsx"
-        xls_orc = _abrir_excel(path_orc)
+        local_orc = os.path.join(cadastro["pasta_local"], cadastro["arquivo_orcado"])
+        local_real = os.path.join(cadastro["pasta_local"], cadastro["arquivo_realizado"])
+        caminho_orc = local_orc if os.path.exists(local_orc) else cadastro["arquivo_orcado"]
+        caminho_real = local_real if os.path.exists(local_real) else cadastro["arquivo_realizado"]
+        abas_orc = _abas_da_planilha(caminho_orc)
+    abas_real = _abas_da_planilha(caminho_real)
+    return caminho_orc, caminho_real, abas_orc + [a for a in abas_real if a not in abas_orc]
 
-    xls_real = _abrir_excel(path_real)
 
-    # Abas auxiliares/de referência: usadas para buscar dados (DE_PARA de
-    # loja x centro de custo, lançamentos do DIÁRIO, mapeamento de plano de
-    # contas x linha da DRE etc.), mas que NÃO são lojas/unidades -- por isso
-    # nunca devem aparecer no filtro de lojas do painel nem do relatório.
-    abas_ignorar = [
-        "Sint Ebt loja", "CONS 25X26 V.1", "CONS 25X26 V.2",
-        "DE_PARA", "DIÁRIO", "DIARIO", "DRE_MENSAL", "Tabela_Contas", "Tabela_Lojas",
-    ]
+@st.cache_resource(ttl=None)
+def obter_caminhos_excel(exercicio):
+    """(abas de unidade/visão, caminho do Orçado, caminho do Realizado) do
+    exercício pedido -- (2026,), (2027,) ou (2026, 2027). Com um ano só os
+    caminhos são os links de sempre; com mais de um, o caminho composto que
+    os leitores sabem abrir (ver SEPARADOR_DE_EXERCICIOS)."""
+    exercicio = normalizar_exercicio(exercicio)
+    if not exercicio:
+        raise ValueError("exercício sem planilha cadastrada em EXERCICIOS")
+    caminhos_orc, caminhos_real, abas_uniao = {}, {}, []
+    # Do ano mais novo para o mais antigo: a ordem das abas que vale é a da
+    # planilha mais recente, e o que só existe nas antigas entra no fim.
+    for ano in sorted(exercicio, reverse=True):
+        try:
+            caminhos_orc[ano], caminhos_real[ano], abas_do_ano = _planilhas_do_ano(ano)
+        except Exception as erro:
+            raise RuntimeError(f"não consegui abrir as planilhas de {ano} ({erro})") from erro
+        abas_uniao += [aba for aba in abas_do_ano if aba not in abas_uniao]
 
-    # IMPORTANTE: a lista de abas/lojas disponíveis precisa ser a UNIÃO das abas
-    # dos dois arquivos (Orçado e Realizado), e não só do Orçado. Uma loja nova
-    # (ex.: "LJ ASSAI 23157") pode já existir como aba no Realizado 2026 mas
-    # ainda não ter sido criada no Orçado -- se olharmos só para o Orçado, essa
-    # loja nunca aparece em lugar nenhum do painel nem do relatório, mesmo tendo
-    # dados reais lançados. Mantemos a ORDEM das abas do Orçado primeiro (para
-    # não bagunçar o layout já existente) e acrescentamos ao final quaisquer
-    # abas que só existam no Realizado.
-    abas_orc = list(xls_orc.sheet_names)
-    abas_real = list(xls_real.sheet_names)
-    abas_uniao = abas_orc + [a for a in abas_real if a not in abas_orc]
+    abas_validas = [aba for aba in abas_uniao if aba not in ABAS_QUE_NAO_SAO_UNIDADE]
 
-    abas_validas = [sheet for sheet in abas_uniao if sheet not in abas_ignorar]
-
-    return abas_validas, path_orc, path_real
+    return abas_validas, caminho_composto(caminhos_orc), caminho_composto(caminhos_real)
 
 
 # ---------------------------------------------------------------------------
@@ -2427,11 +2930,75 @@ def _detectar_coluna(df, candidatos_nome, tipo_esperado=None):
     return None
 
 
+# ---------------------------------------------------------------------------
+# O EXERCÍCIO DA SESSÃO (30/12/2026)
+# ---------------------------------------------------------------------------
+# A escolha mora numa chave COMUM do session_state, não na chave do seletor:
+# o Streamlit recolhe o estado de widget que não foi desenhado numa execução
+# (o hub, o Financeiro e a tela de login não desenham o seletor), e a pessoa
+# voltaria ao exercício padrão toda vez que trocasse de painel.
+CHAVE_DO_EXERCICIO = "exercicio_ativo"
+PARAM_EXERCICIO_NA_URL = "exercicio"
+
+
+def exercicio_em_uso():
+    """O exercício desta sessão: o que a pessoa escolheu no seletor; senão o
+    da URL (?exercicio=2027 ou ?exercicio=2026+2027 -- serve para deixar a TV
+    da parede presa num ano); senão o padrão, pela data dos dados."""
+    opcoes = opcoes_de_exercicio()
+    escolhido = normalizar_exercicio(st.session_state.get(CHAVE_DO_EXERCICIO))
+    if escolhido in opcoes:
+        return escolhido
+    da_url = normalizar_exercicio(str(st.query_params.get(PARAM_EXERCICIO_NA_URL) or ""))
+    if da_url in opcoes:
+        return da_url
+    return exercicio_padrao(datetime.now(FUSO_BR).date() - timedelta(days=DIAS_DEFASAGEM_DADOS))
+
+
+def seletor_de_exercicio(onde, chave, rotulo="Exercício:", **opcoes_do_seletor):
+    """Desenha o seletor do exercício (cada ano sozinho ou os anos juntos) em
+    `onde` -- a barra lateral, uma coluna, um popover.
+
+    A escolha vai para CHAVE_DO_EXERCICIO num on_change, e NÃO com
+    st.rerun(): o exercício é lido lá no topo do arquivo (é ele que decide
+    quais planilhas abrir), então a troca precisa de uma execução inteira --
+    e o rerun no meio da barra lateral abortaria o script antes de os outros
+    filtros serem desenhados, e o Streamlit apagaria a escolha de todos eles
+    (departamento, visão, lojas). O on_change roda antes da execução que o
+    próprio clique já provoca, e nenhum filtro se perde."""
+    atual = exercicio_em_uso()
+
+    def _guardar_exercicio():
+        st.session_state[CHAVE_DO_EXERCICIO] = normalizar_exercicio(st.session_state.get(chave))
+
+    # O seletor mostra o exercício em uso mesmo quando ele não veio daqui (da
+    # URL, do outro seletor ou do padrão do dia).
+    if normalizar_exercicio(st.session_state.get(chave)) != atual:
+        st.session_state[chave] = atual
+    onde.selectbox(rotulo, opcoes_de_exercicio(), format_func=rotulo_do_exercicio,
+                   key=chave, on_change=_guardar_exercicio, **opcoes_do_seletor)
+    return atual
+
+
+def _abrir_outro_exercicio(exercicio):
+    st.session_state[CHAVE_DO_EXERCICIO] = exercicio
+
+
+exercicio_ativo = exercicio_em_uso()
 try:
     with st.spinner("Conectando às planilhas financeiras..."):
-        abas_disponiveis, path_orc, path_real = obter_caminhos_excel()
+        abas_disponiveis, path_orc, path_real = obter_caminhos_excel(exercicio_ativo)
 except Exception as e:
-    st.error(f"Erro ao carregar as planilhas: {e}")
+    st.error(f"Erro ao carregar as planilhas de {rotulo_do_exercicio(exercicio_ativo)}: {e}")
+    # Saída de emergência: se as planilhas de UM ano ficarem inacessíveis (link
+    # que deixou de ser público, arquivo trocado no Drive), o painel dos outros
+    # anos não pode ficar preso atrás desta tela.
+    _outros_exercicios = [o for o in opcoes_de_exercicio() if len(o) == 1 and o != exercicio_ativo]
+    if _outros_exercicios:
+        st.caption("As planilhas dos outros anos são arquivos separados e podem estar no ar:")
+        for _outro in _outros_exercicios:
+            st.button(f"Abrir o painel em {rotulo_do_exercicio(_outro)}", key=f"abrir_exercicio_{rotulo_do_exercicio(_outro)}",
+                      on_click=_abrir_outro_exercicio, args=(_outro,))
     st.stop()
 
 
@@ -2560,7 +3127,9 @@ def painel_de_memoria_na_barra():
 # e cada clique voltava a ler o Excel. Uma entrada de visão consolidada são
 # duas tabelas de 200 linhas (menos de 1 MB); a memória que derrubava o app
 # nunca esteve aqui.
-@st.cache_data(ttl=None, max_entries=3)
+# 30/12/2026: de 3 para 6. O caminho agora muda com o exercício (2026, 2027
+# ou os dois), e duas pessoas em exercícios diferentes voltavam a se expulsar.
+@st.cache_data(ttl=None, max_entries=6)
 def carregar_dados_abas(path_o, path_r, lista_abas):
     """Carrega Orçado e Realizado de cada aba/loja. Cada lado é lido de forma
     INDEPENDENTE: se a loja não existir no Orçado (ex.: loja nova, ainda sem
@@ -2590,7 +3159,9 @@ def carregar_dados_abas(path_o, path_r, lista_abas):
 # relatório pede as lojas escolhidas -- com UMA entrada, cada um expulsava o
 # anterior e TODOS reliam o Excel a cada clique (uns 3 segundos por rerun só
 # nisso). As 21 lojas pesam uns 3 MB; seis entradas cabem folgadas.
-@st.cache_data(ttl=None, max_entries=6)
+# 30/12/2026: de 6 para 9, pelo mesmo motivo do carregar_dados_abas -- cada
+# exercício tem o seu caminho e, portanto, as suas entradas.
+@st.cache_data(ttl=None, max_entries=9)
 def carregar_dados_por_loja(path_o, path_r, lista_lojas):
     """Carrega os dados de Orçado/Realizado de cada loja SEPARADAMENTE (uma aba
     por loja), para permitir a divisão por loja no relatório Excel — independente
@@ -2609,18 +3180,139 @@ def carregar_dados_por_loja(path_o, path_r, lista_lojas):
     return dados_por_loja
 
 
+def dados_com_historico(exercicio, abas, list_df_orc, list_df_real):
+    """(orçado, realizado, colunas de mês) das MESMAS abas com o ano anterior
+    ao exercício junto, quando ele tem planilha (ver exercicio_com_historico).
+    As colunas do exercício são as mesmas dos dados que entraram -- vêm das
+    mesmas planilhas --; o que se ganha são os meses do ano anterior ao lado.
+
+    Sem ano anterior cadastrado, ou se as planilhas dele não abrirem, devolve
+    os próprios dados do exercício: o painel segue igual, só sem o histórico."""
+    exercicio = tuple(exercicio)
+    historico = exercicio_com_historico(exercicio)
+    if historico != exercicio:
+        try:
+            _abas_hist, path_orc_hist, path_real_hist = obter_caminhos_excel(historico)
+            orc_hist, real_hist = carregar_dados_abas(path_orc_hist, path_real_hist, list(abas))
+            if any(d is not None and not d.empty for d in real_hist):
+                return orc_hist, real_hist, colunas_do_exercicio(historico)
+        except Exception:
+            pass
+    return list_df_orc, list_df_real, colunas_do_exercicio(exercicio)
+
+
+def realizado_com_historico(exercicio, path_real):
+    """O caminho do Realizado com o ano anterior junto (para o DIÁRIO da
+    revisão de lançamentos, que compara o mês com os meses anteriores). Sem
+    ano anterior, ou se ele não abrir, o próprio caminho do exercício."""
+    exercicio = tuple(exercicio)
+    historico = exercicio_com_historico(exercicio)
+    if historico == exercicio:
+        return path_real
+    try:
+        return obter_caminhos_excel(historico)[2]
+    except Exception:
+        return path_real
+
+
 # ---------------------------------------------------------------------------
 # 4.1 PLANO DE CONTAS — fonte auxiliar para a aba "Plano de Contas" do relatório
 # ---------------------------------------------------------------------------
-@st.cache_data(ttl=None, max_entries=2)
+def sem_marca_de_exercicio(df):
+    """Tabela auxiliar empilhada de vários anos (ver ler_aba_excel) de volta à
+    forma de sempre: sem a coluna COLUNA_DO_EXERCICIO e sem as linhas que
+    ficaram repetidas -- a mesma relação escrita na planilha de cada ano. O
+    que muda de um ano para o outro (plano novo, plano que trocou de linha)
+    fica, e a escrita do ano mais novo vem por último."""
+    if df is None or COLUNA_DO_EXERCICIO not in df.columns:
+        return df
+    return df.drop(columns=[COLUNA_DO_EXERCICIO]).drop_duplicates(keep="last").reset_index(drop=True)
+
+
+def linhas_do_proprio_exercicio(meses, exercicio_de_origem):
+    """Máscara para uma LISTA empilhada de vários anos (DIÁRIO, DRE_MENSAL):
+    cai fora a linha cujo mês pertence a OUTRO ano que também foi carregado.
+
+    A extração de um ano pode trazer lançamento com competência do ano
+    vizinho (imposto de dezembro que vence em janeiro). Sozinha, a planilha
+    ignora essas linhas: não existe coluna para aquele mês. Empilhadas, elas
+    entrariam no dezembro do outro ano -- e o DIÁRIO deixaria de bater com a
+    DRE daquele ano, que só enxerga o DIÁRIO da própria planilha. A regra
+    mantém cada mês lido da planilha do seu ano; o que é de um ano que não
+    foi carregado (2025) fica como estava."""
+    origem = pd.to_numeric(exercicio_de_origem, errors="coerce")
+    carregados = set(origem.dropna().astype(int).unique().tolist())
+    ano_do_mes = pd.to_numeric(meses.astype(str).str.extract(r"^\d{2}/(\d{4})$")[0], errors="coerce")
+    de_outro_ano = ano_do_mes.isin(carregados) & (ano_do_mes != origem)
+    return ~de_outro_ano
+
+
+def listas_dos_exercicios_juntas(por_ano, colunas):
+    """Costura numa lista só a MESMA lista (DIÁRIO, DRE_MENSAL) já lida da
+    planilha de cada ano. `por_ano` é [(ano, tabela pronta), ...]; `colunas`
+    são as da tabela vazia, para quando nenhum ano tem linha.
+
+    Cada planilha é lida -- e guardada em cache -- UMA vez, sozinha, e o
+    exercício de dois anos só junta o que já está pronto. Reler as duas
+    planilhas a cada troca de exercício repetia a leitura mais pesada do
+    painel: a do DIÁRIO de 2026, uns 200 MB de pico de memória a cada vez,
+    num servidor que derruba o app quando a memória estoura.
+
+    Vale a regra de linhas_do_proprio_exercicio (cada mês fica com a planilha
+    do seu ano), e as colunas que eram categoria voltam a ser: a junção de
+    categorias diferentes devolve texto, e como texto o Histórico do DIÁRIO
+    ocupa dez vezes mais."""
+    pedacos = [(ano, df) for ano, df in por_ano if df is not None and not df.empty]
+    if not pedacos:
+        return pd.DataFrame(columns=colunas)
+    junto = pd.concat([df for _ano, df in pedacos], ignore_index=True, sort=False)
+    origem = pd.Series([ano for ano, df in pedacos for _linha in range(len(df))], index=junto.index)
+    junto = junto[linhas_do_proprio_exercicio(junto["Mês"], origem)].reset_index(drop=True)
+    for coluna in junto.columns:
+        era_categoria = any(
+            coluna in df.columns and isinstance(df[coluna].dtype, pd.CategoricalDtype) for _ano, df in pedacos
+        )
+        if era_categoria and not isinstance(junto[coluna].dtype, pd.CategoricalDtype):
+            junto[coluna] = junto[coluna].astype("category")
+    return junto
+
+
+def datas_de_serie_do_excel(coluna):
+    """Troca por data os NÚMEROS DE SÉRIE do Excel numa coluna de datas
+    (46388 é 01/01/2027); o que já é data ou texto fica como veio.
+
+    Quando a célula não está formatada como data na planilha, a leitura
+    devolve o número cru -- foi como a Competência do DIÁRIO de 2027 chegou em
+    30/12/2026. Convertido direto, 46388 vira 1º de janeiro de 1970 e o
+    lançamento some de todos os meses sem erro nenhum na tela."""
+    if pd.api.types.is_datetime64_any_dtype(coluna):
+        return coluna
+    numeros = pd.to_numeric(coluna, errors="coerce")
+    eh_serie = numeros.between(20000, 80000)           # de 1954 a 2119
+    if not bool(eh_serie.any()):
+        return coluna
+    datas = pd.to_datetime(numeros.where(eh_serie), unit="D", origin="1899-12-30", errors="coerce")
+    if bool(eh_serie.all()):
+        return datas
+    saida = coluna.astype(object).copy()
+    saida[eh_serie] = datas[eh_serie]
+    # Datas e números de série misturados (a planilha de um ano formatada, a
+    # do outro não): se tudo o que há na coluna vira data, ela volta como
+    # coluna de data de verdade; se sobrar texto, fica como está.
+    # dayfirst: o que sobrou em texto é data brasileira (05/03 é 5 de março).
+    tudo_data = pd.to_datetime(saida, errors="coerce", dayfirst=True)
+    return tudo_data if int(tudo_data.notna().sum()) == int(saida.notna().sum()) else saida
+
+
+@st.cache_data(ttl=None, max_entries=4)
 def carregar_tabela_contas(path_r):
-    """Lê a aba Tabela_Contas da planilha Realizado 2026: relação entre
-    Natureza Financeira (plano de contas) e Linha DRE."""
+    """Lê a aba Tabela_Contas do Realizado: relação entre Natureza Financeira
+    (plano de contas) e Linha DRE."""
     df = ler_aba_excel(path_r, ("Tabela_Contas",))
     if df is None:
         return pd.DataFrame(columns=["Natureza Financeira", "Linha DRE"])
     df.columns = [str(c).strip() for c in df.columns]
-    return df
+    return sem_marca_de_exercicio(df)
 
 
 def montar_mapa_planos_por_dre(df_tabela_contas):
@@ -2642,15 +3334,15 @@ def montar_mapa_planos_por_dre(df_tabela_contas):
 # "23157" ou outro código) -- sem esse DE_PARA, o filtro por loja no DIÁRIO
 # nunca encontra nada, e por isso os lançamentos apareciam sempre vazios.
 # ---------------------------------------------------------------------------
-@st.cache_data(ttl=None, max_entries=2)
+@st.cache_data(ttl=None, max_entries=4)
 def carregar_tabela_lojas(path_r):
-    """Lê a aba Tabela_Lojas da planilha Realizado 2026: relação (DE_PARA)
-    entre o nome da Loja e o Centro de Custos correspondente."""
+    """Lê a aba Tabela_Lojas do Realizado: relação (DE_PARA) entre o nome da
+    Loja e o Centro de Custos correspondente."""
     df = ler_aba_excel(path_r, ("Tabela_Lojas", "Tabela Lojas", "TabelaLojas", "tabela_lojas", "DE_PARA"))
     if df is None:
         return pd.DataFrame(columns=["Loja", "Centro de Custos"])
     df.columns = [str(c).strip() for c in df.columns]
-    return df
+    return sem_marca_de_exercicio(df)
 
 
 def montar_mapa_loja_centro_custo(df_tabela_lojas):
@@ -2700,9 +3392,12 @@ def montar_mapa_loja_centro_custo(df_tabela_lojas):
 # clique, só para serem jogadas fora, e a memória do processo subia a cada
 # uma. Com cache_resource há UM objeto, compartilhado. Ninguém escreve nele:
 # todo uso é leitura, filtro (que cria tabela nova) ou .copy() explícito.
-@st.cache_resource(ttl=None, max_entries=1, show_spinner=False)
+# 30/12/2026: de 1 para 3 entradas -- uma por exercício (2026, 2027 e os dois
+# juntos). Com uma só, quem olhava 2026 e quem olhava 2027 se expulsavam e o
+# DIÁRIO inteiro era relido do Excel a cada clique dos dois.
+@st.cache_resource(ttl=None, max_entries=3, show_spinner=False)
 def carregar_diario(path_r):
-    """Lê a aba DIÁRIO da planilha Realizado 2026: lançamentos detalhados,
+    """Lê a aba DIÁRIO do Realizado: lançamentos detalhados,
     com Valor Bruto, Competência (data do lançamento), Plano de Contas,
     Centro de Custos (loja/unidade), Linha DRE (a linha da DRE a que aquele
     plano de contas pertence) e, quando disponíveis, Número, Cliente /
@@ -2741,6 +3436,16 @@ def carregar_diario(path_r):
         "aba": "Nome Aba",
     }
 
+    # Exercício de mais de um ano (30/12/2026): o DIÁRIO de cada planilha é
+    # lido sozinho -- e fica no cache com o caminho daquele ano -- e aqui só
+    # se costuram os prontos. Quem já abriu 2026 e passa para "2026 + 2027"
+    # não lê o DIÁRIO de 2026 outra vez (ver listas_dos_exercicios_juntas).
+    partes = partes_do_caminho(path_r)
+    if len(partes) > 1:
+        return listas_dos_exercicios_juntas(
+            [(ano, carregar_diario(caminho_do_ano)) for ano, caminho_do_ano in partes], colunas_saida
+        )
+
     df = ler_aba_excel(path_r, ("DIÁRIO", "DIARIO", "Diário", "Diario"))
     if df is None:
         return pd.DataFrame(columns=colunas_saida)
@@ -2752,6 +3457,10 @@ def carregar_diario(path_r):
     colunas_necessarias = ["Valor Bruto", "Competência", "Plano de Contas", "Centro de Custos", "Linha DRE"]
     if any(c not in df.columns for c in colunas_necessarias):
         return pd.DataFrame(columns=colunas_saida)
+
+    # Competência que veio como número de série vira data AQUI, na fonte: uma
+    # dúzia de telas lê esta coluna com pd.to_datetime e todas errariam igual.
+    df["Competência"] = datas_de_serie_do_excel(df["Competência"])
 
     # Colunas extras (opcionais) para dar mais contexto na aba "Lançamentos".
     # Se a DIÁRIO não tiver alguma delas, entra em branco -- não impede o resto.
@@ -3163,7 +3872,7 @@ def bloco_participacao_no_faturamento(visao, dados_por_loja, colunas, rotulo, ro
         return f"{valor:.2f}%".replace(".", ",")
 
     def _mes_curto(coluna):
-        return rotulos[coluna][:3].upper() if coluna in rotulos else str(coluna)
+        return rotulo_curto_do_mes(rotulos[coluna]).upper() if coluna in rotulos else str(coluna)
 
     estilo_th = (f'font-size:9.5px; font-weight:600; letter-spacing:0.6px; text-transform:uppercase; '
                  f'color:{COLORS["text_muted"]}; padding:0 0 10px 12px; white-space:nowrap; text-align:right;')
@@ -4014,11 +4723,44 @@ def montar_fatos_executivos(valor, linhas_dre, cols_kpi, col_mes_corrente, nome_
     """
     receita, ebitda = "3 - Receita Operacional Liquida", "11 - EBITDA"
     bruta = "1 - Receita Operacional Bruta"          # base da margem (régua única dos percentuais)
+    # MESES QUE AINDA NÃO COMEÇARAM (30/12/2026). A leitura é do que
+    # ACONTECEU, e um mês futuro não é mês fechado: tem orçado inteiro e
+    # realizado nenhum. Contado como fechado -- era o que a linha de baixo
+    # fazia com tudo que não fosse o mês corrente --, 2027 aberto em dezembro
+    # de 2026 dizia "receita 100% abaixo do orçado" e o período completo de
+    # 2026 + 2027 achava "folga real de R$ 17,8M em Pessoal". Esses meses saem
+    # da leitura e viram um fato à parte, para a narrativa dizer que saíram.
+    cols_periodo = list(cols_kpi)
+    nao_comecaram = meses_depois_de(cols_periodo, col_mes_corrente)
+    cols_kpi = [c for c in cols_periodo if c not in nao_comecaram]
+    futuros = None
+    if nao_comecaram:
+        futuros = {
+            "n": len(nao_comecaram), "n_periodo": len(cols_periodo),
+            "primeiro": nao_comecaram[0], "ultimo": nao_comecaram[-1],
+            "rec_orc": valor("orc", receita, nao_comecaram), "ebitda_orc": valor("orc", ebitda, nao_comecaram),
+            "rec_real": valor("real", receita, nao_comecaram), "ebitda_real": valor("real", ebitda, nao_comecaram),
+        }
     cols_fech = [c for c in cols_kpi if c != col_mes_corrente]
     tem_corrente = col_mes_corrente in cols_kpi and bool(cols_fech)
+    # SÓ O MÊS EM ABERTO (30/12/2026): o período é o mês corrente e mais nada
+    # -- é como todo ano começa, em janeiro. Não existe base fechada, e a regra
+    # de cima deixava a análise cair justamente no que ela proíbe: dois dias de
+    # lançamento contra o orçado do mês inteiro ("receita 100% abaixo",
+    # "folga real de R$ 1,3M em Pessoal" com a folha ainda por lançar). Nesse
+    # caso os fatos dizem só o que se sabe -- o que entrou até aqui e o ritmo --
+    # e os blocos de "por quê" (estouros, folgas, concentração) ficam vazios.
+    so_aberto = col_mes_corrente in cols_kpi and not cols_fech
     base = cols_fech if tem_corrente else list(cols_kpi)
     f = {"periodo": rotulo_periodo, "ritmo": ritmo, "margem_proj": margem_proj,
-         "mes_corrente": None, "lojas_gap": lojas_gap, "ano_anterior": None}
+         "mes_corrente": None, "lojas_gap": lojas_gap, "ano_anterior": None, "so_mes_aberto": None,
+         "meses_futuros": futuros}
+    if futuros and not cols_kpi:
+        # O período INTEIRO ainda não começou: não aconteceu nada para ler.
+        f.update({"rec_real": None, "rec_orc": None, "ebitda_real": None, "ebitda_orc": None,
+                  "rec_bruta_real": None, "rec_bruta_orc": None, "fechado": {}, "ritmo": None, "lojas_gap": None,
+                  "estouros": [], "folgas": [], "artefatos": [], "concentracao": None})
+        return f
     f["rec_real"], f["rec_orc"] = valor("real", receita, cols_kpi), valor("orc", receita, cols_kpi)
     f["ebitda_real"], f["ebitda_orc"] = valor("real", ebitda, cols_kpi), valor("orc", ebitda, cols_kpi)
     f["rec_bruta_real"], f["rec_bruta_orc"] = valor("real", bruta, cols_kpi), valor("orc", bruta, cols_kpi)
@@ -4042,6 +4784,14 @@ def montar_fatos_executivos(valor, linhas_dre, cols_kpi, col_mes_corrente, nome_
             "rec_orc": valor("orc", receita, [col_mes_corrente]),
             "dia": (ritmo or {}).get("dia") if (ritmo or {}).get("col") == col_mes_corrente else None,
         }
+    if so_aberto:
+        f["so_mes_aberto"] = {
+            "col": col_mes_corrente, "mes": nome_mes_corrente,
+            "rec_real": f["rec_real"], "rec_orc": f["rec_orc"],
+            "dia": (ritmo or {}).get("dia") if (ritmo or {}).get("col") == col_mes_corrente else None,
+        }
+        f["estouros"], f["folgas"], f["artefatos"], f["concentracao"] = [], [], [], None
+        return f
     itens = []
     for grupo in ("6", "8"):
         for linha in _subgrupos_nivel2(linhas_dre, grupo):
@@ -4109,9 +4859,52 @@ def montar_narrativa_executiva(fatos):
     fech = f.get("fechado") or {}
     mc = f.get("mes_corrente")
 
+    # Meses do período que ainda não começaram: ficam fora da leitura, e a
+    # primeira frase diz isso -- senão o texto e os cartões de cima (que somam
+    # o período inteiro) parecem falar de números diferentes sem explicação.
+    fut = f.get("meses_futuros")
+    if fut:
+        def _mes_ano(coluna):
+            return f"{NOMES_DOS_MESES[int(str(coluna)[:2]) - 1].capitalize()}/{str(coluna)[3:]}"
+
+        um_so = fut["n"] == 1
+        quais = _mes_ano(fut["primeiro"]) if um_so else f"{_mes_ano(fut['primeiro'])} a {_mes_ano(fut['ultimo'])}"
+        if fut["n"] >= fut["n_periodo"]:
+            texto = (f"<b>{quais}</b> ainda não {'começou' if um_so else 'começaram'}: "
+                     "não há realizado para comparar com o orçado.")
+            if fut.get("rec_orc") or fut.get("ebitda_orc"):
+                texto += (f" O orçado do período é de {formata_valor_curto(fut.get('rec_orc') or 0.0)} de receita "
+                          f"líquida e {formata_valor_curto(fut.get('ebitda_orc') or 0.0)} de EBITDA.")
+            if fut.get("rec_real") or fut.get("ebitda_real"):
+                texto += (" Já existem lançamentos antecipados com competência nele: "
+                          f"{formata_valor_curto(fut.get('ebitda_real') or 0.0)} de EBITDA até aqui.")
+            return [{"rotulo": "Período", "texto": texto, "tom": "neutro"}]
+        texto = (f"Dos {fut['n_periodo']} meses escolhidos, <b>{fut['n']}</b> ainda não "
+                 f"{'começou' if um_so else 'começaram'} ({quais}) e "
+                 f"{'fica' if um_so else 'ficam'} fora desta leitura, que é do que já aconteceu")
+        if fut.get("rec_orc"):
+            texto += (f" — o orçado {'dele' if um_so else 'deles'} ({formata_valor_curto(fut['rec_orc'])} de receita "
+                      "líquida) não entra nas comparações abaixo")
+        itens.append({"rotulo": "Período", "texto": texto + ".", "tom": "neutro"})
+
+    # Período que é só o mês em aberto (janeiro, todo ano): não há desvio a
+    # explicar ainda. Uma frase diz o que entrou e contra o quê; o resto da
+    # leitura é o ritmo, logo abaixo, que compara com o orçado dos dias corridos.
+    sa = f.get("so_mes_aberto")
+    if sa:
+        dias = (f"com {sa['dia']} dia{'s' if sa['dia'] != 1 else ''} lançado{'s' if sa['dia'] != 1 else ''}"
+                if sa.get("dia") else "ainda em andamento")
+        texto = (f"{str(sa['mes']).capitalize()} é o único mês do período e está em aberto, {dias}: "
+                 f"<b>{formata_valor_curto(sa.get('rec_real') or 0.0)}</b> de receita até aqui")
+        if sa.get("rec_orc"):
+            texto += f", de {formata_valor_curto(sa['rec_orc'])} orçados para o mês inteiro"
+        texto += (". Sem mês fechado ainda não há desvio para explicar — custos, folgas e estouros "
+                  "entram nesta leitura quando o mês fechar.")
+        itens.append({"rotulo": "Receita", "texto": texto, "tom": "neutro"})
+
     # Receita: o gap e quanto dele é calendário.
     rec_real, rec_orc = f.get("rec_real"), f.get("rec_orc")
-    if rec_real is not None and rec_orc:
+    if rec_real is not None and rec_orc and not sa:
         var = (rec_real / rec_orc - 1) * 100
         texto = (f"{formata_valor_curto(rec_real)} no acumulado, <b>{_pct_br(abs(var))}% "
                  f"{'abaixo' if var < 0 else 'acima'}</b> do orçado ({formata_valor_curto(rec_orc)}).")
@@ -4139,7 +4932,7 @@ def montar_narrativa_executiva(fatos):
     # frase da margem: melhor calar do que dividir pela base errada.
     rec_b = fech.get("rec_bruta_real", f.get("rec_bruta_real"))
     rec_ob = fech.get("rec_bruta_orc", f.get("rec_bruta_orc"))
-    if eb_real is not None:
+    if eb_real is not None and not sa:
         prefixo = f"Até {str(mc['mes']).lower()} excluído, " if mc else ""
         texto = f"{prefixo}o EBITDA soma <b>{formata_valor_curto(eb_real)}</b>"
         if eb_orc:
@@ -4174,7 +4967,15 @@ def montar_narrativa_executiva(fatos):
 
     # Ritmo do mês de referência.
     r = f.get("ritmo")
-    if r:
+    if r and r.get("rec_real") == 0 and not r.get("pct"):
+        # Mês recém-aberto, sem NENHUMA receita na planilha (os primeiros dias
+        # de janeiro, antes da DRE do mês chegar): "0% do esperado" leria como
+        # venda zero, e o que falta é o dado.
+        itens.append({"rotulo": "Ritmo", "tom": "neutro",
+                      "texto": (f"{str(r.get('mes', '')).capitalize()} ainda não tem receita lançada na planilha "
+                                f"(dados até {r.get('data_dados', '')}, D+2): o ritmo do mês passa a ser medido "
+                                "quando ela entrar.")})
+    elif r:
         texto = (f"{str(r.get('mes', '')).capitalize()} corre a <b>{r['pct']:.0f}%</b> do esperado "
                  f"até o dia {r['dia']} de {r['dias']} (dados até {r['data_dados']}, D+2)")
         if r.get("chance") is not None:
@@ -4228,7 +5029,8 @@ def montar_narrativa_executiva(fatos):
             var_e = (aa["ebitda_atual"] / aa["ebitda"] - 1) * 100
             txt += f" e EBITDA <b>{'+' if var_e >= 0 else '−'}{_pct_br(abs(var_e))}%</b>"
         itens.append({"rotulo": "Ano a ano", "tom": "positivo" if var_r >= 0 else "negativo",
-                      "texto": txt + f" contra o mesmo período do ano anterior ({aa['n_meses']} meses fechados)."})
+                      "texto": txt + (f" contra o mesmo período do ano anterior ({aa['n_meses']} "
+                                      f"{'mês fechado' if aa['n_meses'] == 1 else 'meses fechados'}).")})
     k = f.get("concentracao")
     if k and k.get("n"):
         base = f" até {str(mc['mes']).lower()} excluído" if mc else ""
@@ -4662,7 +5464,17 @@ def _orcado_proporcional(list_orc, termo, colunas_periodo, meses_cols_ref, data_
 
     É esse número que deve ser comparado com o realizado até hoje --
     comparar contra o orçamento cheio de um mês que ainda está correndo
-    superestima o desvio e faz qualquer alerta disparar sempre."""
+    superestima o desvio e faz qualquer alerta disparar sempre.
+
+    MÊS QUE AINDA NÃO COMEÇOU entra com ZERO (30/12/2026): não tem dia
+    decorrido. Antes entrava cheio -- só o mês corrente era ajustado --, e
+    bastava o período alcançar um mês futuro para o "esperado até hoje"
+    carregar o orçamento de meses que nem começaram."""
+    nao_comecaram = meses_que_nao_comecaram(colunas_periodo, data_hoje)
+    if nao_comecaram:
+        colunas_periodo = [c for c in colunas_periodo if c not in nao_comecaram]
+        if not colunas_periodo:
+            return 0.0
     coluna_atual, fracao, _, _ = _fator_proporcional_mes_corrente(
         colunas_periodo, meses_cols_ref, data_hoje
     )
@@ -5139,7 +5951,7 @@ def _corpo_despesas_tv(list_df_real, list_df_orc, df_ref, cols_periodo, m_map,
     col_nome = "Nome" if "Nome" in df_ref.columns else df_ref.columns[0]
     linhas_dre = list(df_ref[col_nome].dropna().unique().astype(str))
     cols_mes = [m_map[m] for m in meses_ativos]
-    rot_mes = [m.capitalize()[:3] for m in meses_ativos]
+    rot_mes = [rotulo_curto_do_mes(m) for m in meses_ativos]
     abrir_por_mes = bool(por_mes and len(meses_ativos) > 1)
 
     def _real(linha, colunas=None):
@@ -5857,7 +6669,7 @@ def _corpo_despesas_tv(list_df_real, list_df_orc, df_ref, cols_periodo, m_map,
 
 
 def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", embutido=False,
-                         filtros_externos=None):
+                         filtros_externos=None, exercicio=None):
     """Painel de TV (?modo=tv) e a ramificação de despesas (foco="despesas").
 
     `embutido` (29/10/2026): a mesma tela desenhada DENTRO da aba Painel
@@ -5871,15 +6683,16 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
     de TV (marca, visão, meses e relógio). A visão e os meses vêm da barra
     lateral -- {"orc", "real": as listas já carregadas pela página, "abas": as
     abas da visão, "colunas": os meses do período (cols_kpi)} -- e o seletor
-    Acumulado/Mês a mês é desenhado na vaga "vaga_tipo" que a aba reservou."""
-    meses_cols_tv = [
-        "01/2026", "02/2026", "03/2026", "04/2026", "05/2026", "06/2026",
-        "07/2026", "08/2026", "09/2026", "10/2026", "11/2026", "12/2026",
-    ]
-    nomes_meses_tv = [
-        "JANEIRO", "FEVEREIRO", "MARÇO", "ABRIL", "MAIO", "JUNHO",
-        "JULHO", "AGOSTO", "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO",
-    ]
+    Acumulado/Mês a mês é desenhado na vaga "vaga_tipo" que a aba reservou.
+
+    `exercicio` (30/12/2026): os anos cujas planilhas estão em path_orc e
+    path_real -- (2026,), (2027,) ou os dois. Os meses e os rótulos da tela
+    saem dele; sem ele, vale o exercício em uso na sessão."""
+    exercicio = normalizar_exercicio(exercicio) or exercicio_em_uso()
+    # Os meses do exercício e um rótulo por mês: o nome ("JANEIRO") num ano
+    # só; "JAN/26", "JAN/27" quando os dois anos estão na tela.
+    meses_cols_tv = colunas_do_exercicio(exercicio)
+    nomes_meses_tv = rotulos_dos_meses(meses_cols_tv, com_ano=len(exercicio) > 1)
 
     aba_padrao_tv = _obter_aba_consolidada_padrao(abas_disponiveis)
     if not aba_padrao_tv:
@@ -5887,7 +6700,12 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
         return
 
     agora = datetime.now(FUSO_BR)
-    idx_mes_atual = min(max(agora.month - 1, 0), len(nomes_meses_tv) - 1)
+    # O mês de referência do exercício (o corrente; dezembro, num ano já
+    # encerrado) e o janeiro DO ANO dele: no exercício duplo o acumulado do
+    # ano não começa no primeiro mês da lista.
+    idx_mes_atual = indice_do_mes_de_referencia(meses_cols_tv, agora)
+    idx_inicio_ano_tv = meses_cols_tv.index(
+        colunas_do_ano(meses_cols_tv, meses_cols_tv[idx_mes_atual][3:])[0])
 
     # ---- Seletores próprios do Painel de TV (visão e mês) -- minimalistas,
     # ficam no espaço vazio do cabeçalho, ao lado do relógio. O Painel de TV
@@ -5954,24 +6772,36 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
             # de caber num botão e sair da frente. O botão mostra o recorte já
             # resolvido ("Jan–Ago"), que é a única coisa que quem olha de longe
             # precisa saber.
+            # Trocou o exercício: a escolha de meses era do outro (os nomes
+            # até coincidem -- "JANEIRO" --, mas dezembro de 2026 marcado não
+            # deve virar dezembro de 2027 marcado). Volta ao padrão.
+            if st.session_state.get("_tv_exercicio_dos_meses") != exercicio:
+                st.session_state.pop("tv_sel_meses", None)
+                st.session_state["_tv_exercicio_dos_meses"] = exercicio
             if "tv_sel_meses" not in st.session_state:
-                st.session_state["tv_sel_meses"] = nomes_meses_tv[: idx_mes_atual + 1]
+                st.session_state["tv_sel_meses"] = nomes_meses_tv[idx_inicio_ano_tv: idx_mes_atual + 1]
             _escolha_atual = [m for m in nomes_meses_tv
                               if m in set(st.session_state.get("tv_sel_meses") or [])]
             _rotulo_botao = (
                 "Sem mês" if not _escolha_atual
-                else _escolha_atual[0].capitalize()[:3] if len(_escolha_atual) == 1
-                else f"{_escolha_atual[0].capitalize()[:3]}–{_escolha_atual[-1].capitalize()[:3]}"
+                else rotulo_curto_do_mes(_escolha_atual[0]) if len(_escolha_atual) == 1
+                else f"{rotulo_curto_do_mes(_escolha_atual[0])}–{rotulo_curto_do_mes(_escolha_atual[-1])}"
                 + (f" ({len(_escolha_atual)})" if len(_escolha_atual) > 2 else "")
             )
+            # Num ano só o botão diz o ano; nos dois juntos os rótulos já dizem.
+            if len(exercicio) == 1:
+                _rotulo_botao = f"{exercicio[0]} · {_rotulo_botao}"
             with st.popover(f"📅 {_rotulo_botao}", width="stretch"):
+                # O exercício mora aqui, junto dos meses (30/12/2026): a TV não
+                # tem barra lateral. A troca recarrega as planilhas do ano.
+                seletor_de_exercicio(st, "tv_sel_exercicio", rotulo="Exercício")
                 st.caption("Atalhos")
                 _a1, _a2, _a3, _a4 = st.columns(4)
                 _atalhos = [
                     (_a1, "Mês", nomes_meses_tv[idx_mes_atual: idx_mes_atual + 1]),
                     (_a2, "Tri", nomes_meses_tv[max(0, idx_mes_atual - 2): idx_mes_atual + 1]),
-                    (_a3, "YTD", nomes_meses_tv[: idx_mes_atual + 1]),
-                    (_a4, "Ano", list(nomes_meses_tv)),
+                    (_a3, "YTD", nomes_meses_tv[idx_inicio_ano_tv: idx_mes_atual + 1]),
+                    (_a4, "Ano", nomes_meses_tv[idx_inicio_ano_tv: idx_inicio_ano_tv + 12]),
                 ]
                 for _col_at, _rot_at, _meses_at in _atalhos:
                     with _col_at:
@@ -6041,19 +6871,11 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
     if not meses_ativos_tv:
         # Nenhum mês escolhido zeraria a tela inteira sem dizer por quê. Cai
         # no comportamento antigo e avisa embaixo do filtro.
-        meses_ativos_tv = [n for n in nomes_meses_tv[: idx_mes_atual + 1] if n in m_map_tv]
+        meses_ativos_tv = [n for n in nomes_meses_tv[idx_inicio_ano_tv: idx_mes_atual + 1] if n in m_map_tv]
     cols_ytd = [m_map_tv[n] for n in meses_ativos_tv]
-    _ano_tv = (cols_ytd[-1].split("/")[-1] if cols_ytd else "")
-    if not cols_ytd:
-        legenda_periodo_tv = "Sem dados"
-    elif len(meses_ativos_tv) == 1:
-        legenda_periodo_tv = f"{meses_ativos_tv[0].capitalize()}/{_ano_tv}"
-    elif meses_ativos_tv == [n for n in nomes_meses_tv[:len(meses_ativos_tv)] if n in m_map_tv]:
-        legenda_periodo_tv = f"Acumulado até {meses_ativos_tv[-1].capitalize()}/{_ano_tv}"
-    else:
-        legenda_periodo_tv = (f"{len(meses_ativos_tv)} meses · "
-                              f"{meses_ativos_tv[0].capitalize()} a "
-                              f"{meses_ativos_tv[-1].capitalize()}/{_ano_tv}")
+    # A legenda sai das COLUNAS, não dos rótulos: "Acumulado até Março/2027",
+    # "5 meses · Novembro/2026 a Março/2027".
+    legenda_periodo_tv = legenda_do_periodo(cols_ytd, list(m_map_tv.values()))
     if tipo_visao_tv == "Mês a mês":
         legenda_periodo_tv += " · mês a mês"
 
@@ -6062,8 +6884,8 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
     # ainda achatava a escala dos meses que existem. Conforme o ano anda, eles
     # crescem sozinhos -- e o espaço que sobra hoje vai para os blocos da
     # direita, que é onde está a informação.
-    m_map_ate_hoje = {n: c for i, (n, c) in enumerate(m_map_tv.items())
-                      if i <= idx_mes_atual}
+    m_map_ate_hoje = {n: c for n, c in m_map_tv.items()
+                      if meses_cols_tv.index(c) <= idx_mes_atual}
     if not m_map_ate_hoje:
         m_map_ate_hoje = dict(m_map_tv)
 
@@ -6634,9 +7456,13 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                 list_df_orc_tv if lado == "orc" else list_df_real_tv, linha, cols,
                 exato_linha_sintetica=exato)
 
+        # O ritmo lê as mesmas abas COM HISTÓRICO (o ano anterior ao lado,
+        # quando existe): é o que dá base à chance de bater a meta em janeiro.
+        _orc_hist_tv, _real_hist_tv, _cols_hist_tv = dados_com_historico(
+            exercicio, abas_visao_tv, list_df_orc_tv, list_df_real_tv)
         _fatos_narr = montar_fatos_executivos(
             _valor_narr, _linhas_narr, cols_ytd, _col_corr_narr, _nome_corr_narr,
-            ritmo=fatos_do_ritmo(list_df_real_tv, list_df_orc_tv, cols_ytd, meses_cols_tv, m_map_tv,
+            ritmo=fatos_do_ritmo(_real_hist_tv, _orc_hist_tv, cols_ytd, _cols_hist_tv, m_map_tv,
                                  _hoje_narr - timedelta(days=DIAS_DEFASAGEM_DADOS)),
             rotulo_periodo=legenda_periodo_tv)
         _fatos_narr["folgas"], _fatos_narr["artefatos"] = [], []
@@ -6703,7 +7529,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
             for m_nome, c in m_map_ate_hoje.items():
                 rec_m_tv.append(get_valor_consolidado_multi(list_df_real_tv, "3 - Receita Operacional Liquida", [c]))
                 eb_m_tv.append(get_valor_consolidado_multi(list_df_real_tv, "11 - EBITDA", [c]))
-                rot_m_tv.append(m_nome.capitalize()[:3])
+                rot_m_tv.append(rotulo_curto_do_mes(m_nome))
             fig_tv_line = go.Figure()
             fig_tv_line.add_trace(go.Scatter(
                 x=rot_m_tv, y=rec_m_tv, name="Receita Líquida", mode="lines+markers+text",
@@ -6849,7 +7675,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                 # lado não cabem numa tela de parede. Empilhada por mês responde a
                 # mesma pergunta ("de que é feito o custo") e ainda mostra o que a
                 # rosca nunca mostrou: se a composição está mudando ao longo do ano.
-                _rotulos_x_tv = [_m.capitalize()[:3] for _m in meses_ativos_tv]
+                _rotulos_x_tv = [rotulo_curto_do_mes(_m) for _m in meses_ativos_tv]
                 _series_tv = [
                     (_rot, _cor,
                      [valor_da_linha_tv(list_df_real_tv, _linha, [m_map_tv[_m]])
@@ -7142,7 +7968,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
                         _op + valor_da_linha_tv(
                             list_df_real_tv, "6 - Despesas Variáveis", [m_map_tv[_m]])
                         for _op, _m in zip(_despop_mes, meses_ativos_tv)]
-                    _cab_grp = "".join(f"<th>{_m.capitalize()[:3]}</th>"
+                    _cab_grp = "".join(f"<th>{rotulo_curto_do_mes(_m)}</th>"
                                        for _m in meses_ativos_tv)
                     linhas_despop.append(
                         # Rolagem PRÓPRIA: com 12 meses escolhidos a tabela é mais
@@ -7367,10 +8193,19 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
     # Projeções simples (extrapolação linear do acumulado do ano até agora)
     # e outros números que NÃO aparecem em nenhum card/lista da tela --
     # o letreiro é pra trazer coisa nova, não repetir o que já tá visível.
-    n_meses_decorridos = idx_mes_atual + 1
+    # Os meses decorridos são os do ANO do mês de referência (no exercício
+    # duplo a lista tem 24), e a média sai do acumulado desse ano -- não do
+    # recorte que estiver no filtro, que pode ser um mês só ou atravessar anos.
+    n_meses_decorridos = idx_mes_atual - idx_inicio_ano_tv + 1
     n_meses_restantes = max(0, 12 - n_meses_decorridos)
-    media_mensal_receita = (rec_liq_real / n_meses_decorridos) if n_meses_decorridos else 0
-    media_mensal_ebitda = (ebitda_real / n_meses_decorridos) if n_meses_decorridos else 0
+    _cols_ano_tv = [c for c in meses_cols_tv[idx_inicio_ano_tv: idx_mes_atual + 1] if c in m_map_tv.values()]
+    if cols_ytd == _cols_ano_tv:
+        _rec_ano_tv, _ebitda_ano_tv = rec_liq_real, ebitda_real
+    else:
+        _rec_ano_tv = get_valor_consolidado_multi(list_df_real_tv, "3 - Receita Operacional Liquida", _cols_ano_tv)
+        _ebitda_ano_tv = get_valor_consolidado_multi(list_df_real_tv, "11 - EBITDA", _cols_ano_tv)
+    media_mensal_receita = (_rec_ano_tv / n_meses_decorridos) if n_meses_decorridos else 0
+    media_mensal_ebitda = (_ebitda_ano_tv / n_meses_decorridos) if n_meses_decorridos else 0
     projecao_receita_ano = media_mensal_receita * 12
     projecao_ebitda_ano = media_mensal_ebitda * 12
 
@@ -7495,7 +8330,7 @@ if st.query_params.get("modo") == "tv":
     # ?modo=tv abre a tela geral; ?modo=tv&foco=despesas abre a ramificação
     # que abre as variáveis e as operacionais até o plano de contas.
     renderizar_painel_tv(path_orc, path_real, abas_disponiveis,
-                         foco=str(st.query_params.get("foco") or "geral"))
+                         foco=str(st.query_params.get("foco") or "geral"), exercicio=exercicio_ativo)
     st.stop()
 
 if not checar_login():
@@ -15636,14 +16471,24 @@ if not list_df_real or not list_df_orc:
 st.sidebar.markdown("---")
 st.sidebar.markdown("**📅 Período**")
 
-nomes_meses = [
-    "JANEIRO", "FEVEREIRO", "MARÇO", "ABRIL", "MAIO", "JUNHO",
-    "JULHO", "AGOSTO", "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO",
-]
-meses_cols = [
-    "01/2026", "02/2026", "03/2026", "04/2026", "05/2026", "06/2026",
-    "07/2026", "08/2026", "09/2026", "10/2026", "11/2026", "12/2026",
-]
+# O EXERCÍCIO vem antes do mês (30/12/2026): cada ano tem as suas planilhas, e
+# é ele que diz quais foram abertas lá em cima. "2026" e "2027" são os anos
+# sozinhos, independentes; "2026 + 2027" põe os dois lado a lado, com os 24
+# meses na mesma tela. Os meses e os rótulos saem daqui -- não há mais ano
+# escrito nesta seção.
+seletor_de_exercicio(
+    st.sidebar, "exercicio_sel",
+    help="Cada ano tem as suas planilhas de Orçado e Realizado. Escolha um ano para vê-lo "
+         "sozinho, ou os dois juntos para ter os 24 meses lado a lado e comparar ano contra ano.",
+)
+rotulo_exercicio = rotulo_do_exercicio(exercicio_ativo)
+exercicio_duplo = len(exercicio_ativo) > 1
+
+nomes_meses = list(NOMES_DOS_MESES)
+meses_cols = colunas_do_exercicio(exercicio_ativo)
+# Um rótulo por mês do exercício: "JANEIRO" num ano só; "JAN/26", "JAN/27"
+# quando há dois janeiros na tela.
+rotulos_meses = rotulos_dos_meses(meses_cols, com_ano=exercicio_duplo)
 
 # A referência é a primeira aba que veio COM conteúdo, não simplesmente a
 # primeira da lista: quando a aba de cabeça falha na leitura (nome mudou,
@@ -15665,7 +16510,7 @@ if df_ref.empty or not len(df_ref.columns):
 colunas_validas = [m for m in meses_cols if m in df_ref.columns]
 m_map = {
     m_nome: m_col
-    for m_nome, m_col in zip(nomes_meses, meses_cols)
+    for m_nome, m_col in zip(rotulos_meses, meses_cols)
     if m_col in colunas_validas
 }
 
@@ -15695,16 +16540,24 @@ if departamento_ativo:
         linhas_departamento_informativas.extend(_resolver_termo_departamento(termo, linhas_dre_todas_painel))
     linhas_departamento_informativas = list(dict.fromkeys(linhas_departamento_informativas))
 
+# A terceira opção leva o exercício no nome ("ANO COMPLETO (2027)", "PERÍODO
+# COMPLETO (2026 + 2027)"), mas o VALOR dela é fixo: assim a escolha do modo
+# sobrevive à troca de exercício em vez de voltar para "Mês Selecionado".
+MODO_PERIODO_COMPLETO = "Período Completo"
+rotulo_periodo_completo = rotulo_do_periodo_completo(exercicio_ativo)
 tipo_periodo = st.sidebar.radio(
     "Modo do Período:",
-    ["Mês Selecionado", "Múltiplos Meses", "ANO COMPLETO (2026)"],
+    ["Mês Selecionado", "Múltiplos Meses", MODO_PERIODO_COMPLETO],
+    format_func=lambda modo: rotulo_periodo_completo if modo == MODO_PERIODO_COMPLETO else modo,
+    key="modo_do_periodo",
 )
+_hoje_periodo = datetime.now(FUSO_BR).date()
 
-if tipo_periodo == "ANO COMPLETO (2026)":
+if tipo_periodo == MODO_PERIODO_COMPLETO:
     cols_kpi = list(m_map.values())
     cols_graficos = list(m_map.values())
-    label_periodo_kpi = "ANO COMPLETO (2026)"
-    label_periodo_graf = "ANO COMPLETO (2026)"
+    label_periodo_kpi = rotulo_periodo_completo
+    label_periodo_graf = rotulo_periodo_completo
 elif tipo_periodo == "Mês Selecionado":
     if not m_map:
         # Nenhum mês com dados válidos para o escopo selecionado (ex.: uma
@@ -15716,33 +16569,78 @@ elif tipo_periodo == "Mês Selecionado":
         label_periodo_kpi = "Sem dados no escopo selecionado"
         label_periodo_graf = "Sem dados no escopo selecionado"
     else:
-        # Abre por padrão no mês atual (real), não num índice fixo.
-        idx_mes_real = datetime.now(FUSO_BR).month - 1
-        idx_default = min(max(idx_mes_real, 0), len(m_map) - 1)
-        mes_ref = st.sidebar.selectbox("Mês Desejado:", list(m_map.keys()), index=idx_default)
+        # Abre no mês de referência do exercício: o mês corrente, se ele
+        # está no exercício; dezembro num exercício já encerrado (o mês de
+        # hoje sozinho abria 2026 em JANEIRO para quem olhasse em janeiro de
+        # 2027). A chave leva o exercício: cada um lembra o seu mês.
+        idx_default = min(indice_do_mes_de_referencia(list(m_map.values()), _hoje_periodo), len(m_map) - 1)
+        mes_ref = st.sidebar.selectbox("Mês Desejado:", list(m_map.keys()), index=idx_default,
+                                       key=f"mes_desejado_{rotulo_exercicio}")
         if mes_ref not in m_map:
             # Segurança extra: se por qualquer motivo (ex.: opções do
             # selectbox mudaram entre execuções) o valor devolvido não
             # estiver mais no mapa atual, cai para o padrão em vez de
             # quebrar com ValueError.
             mes_ref = list(m_map.keys())[idx_default]
-        idx = list(m_map.keys()).index(mes_ref)
 
-        cols_kpi = list(m_map.values())[: idx + 1]
+        # YTD = de janeiro DO ANO daquele mês até ele. No exercício duplo,
+        # "até FEV/27" são janeiro e fevereiro de 2027; 2026 não entra.
+        cols_kpi = colunas_acumuladas_ate(list(m_map.values()), m_map[mes_ref])
         cols_graficos = [m_map[mes_ref]]
 
         label_periodo_kpi = f"Acumulado YTD até {mes_ref}"
         label_periodo_graf = f"Mês de {mes_ref}"
 else:
+    # Vem marcado o acumulado do ano até o mês de referência (era um corte
+    # fixo nos sete primeiros meses da lista, qualquer que fosse a data).
+    _cols_padrao_mult = (colunas_acumuladas_ate(
+        list(m_map.values()),
+        list(m_map.values())[min(indice_do_mes_de_referencia(list(m_map.values()), _hoje_periodo), len(m_map) - 1)])
+        if m_map else [])
     meses_mult = st.sidebar.multiselect(
         "Selecione os Meses:",
         list(m_map.keys()),
-        default=list(m_map.keys())[: min(7, len(m_map))],
+        default=[nome for nome, coluna in m_map.items() if coluna in _cols_padrao_mult],
+        key=f"meses_multiplos_{rotulo_exercicio}",
     )
-    cols_kpi = [m_map[m] for m in meses_mult if m in m_map]
+    # Sempre em ordem de calendário: o multiselect devolve na ordem do clique.
+    cols_kpi = [coluna for nome, coluna in m_map.items() if nome in set(meses_mult)]
     cols_graficos = cols_kpi
     label_periodo_kpi = "Meses Selecionados"
     label_periodo_graf = "Meses Selecionados"
+
+# ---- ANO DE REFERÊNCIA (30/12/2026) ----
+# Algumas visões são ANUAIS por natureza: o forecast do ano, a projeção de
+# tendência, a integridade, o rascunho do orçamento. Num exercício de um ano
+# só, o ano delas é o do exercício e nada muda. No exercício duplo elas
+# precisam de UM ano: o do último mês do período escolhido -- e, no período
+# completo (os dois anos inteiros), o ano em curso pela data dos dados.
+# `m_map_ano_ref` / `colunas_ano_ref` são o m_map e as colunas só desse ano.
+ano_referencia = ano_de_referencia(
+    cols_kpi, exercicio_ativo, _hoje_periodo - timedelta(days=DIAS_DEFASAGEM_DADOS),
+    periodo_completo=(tipo_periodo == MODO_PERIODO_COMPLETO))
+m_map_ano_ref = {nome: coluna for nome, coluna in m_map.items() if coluna[3:] == str(ano_referencia)}
+colunas_ano_ref = list(m_map_ano_ref.values())
+# Título das séries que mostram TODOS os meses carregados (evolução, desvio).
+titulo_serie_completa = "Período Completo" if exercicio_duplo else "Ano Completo"
+
+# ---- HISTÓRICO (30/12/2026) ----
+# As mesmas abas com o ano anterior junto, só para o que compara com o
+# passado: a chance de bater a meta (razões realizado/orçado dos meses
+# anteriores), o ano contra ano da narrativa e as anomalias. Tudo o mais --
+# cartões, DRE, histórico mensal, forecast -- lê list_df_real/list_df_orc, que
+# têm só o exercício. Sem ano anterior cadastrado (2026, ou os dois anos
+# juntos), estas três são as próprias listas do exercício.
+list_df_orc_hist, list_df_real_hist, meses_cols_hist = dados_com_historico(
+    exercicio_ativo, abas_para_carregar, list_df_orc, list_df_real)
+_df_ref_hist = next((df for df in list_df_real_hist if df is not None and not df.empty and len(df.columns)), df_ref)
+_cols_hist_validas = [c for c in meses_cols_hist if c in _df_ref_hist.columns]
+m_map_hist = dict(zip(
+    rotulos_dos_meses(_cols_hist_validas, com_ano=len({c[3:] for c in meses_cols_hist}) > 1),
+    _cols_hist_validas))
+# Os meses do exercício que já começaram (nenhum mês futuro): é o recorte de
+# tudo o que desenha "até hoje".
+meses_ate_hoje = [c for c in meses_cols if (int(c[3:]), int(c[:2])) <= (_hoje_periodo.year, _hoje_periodo.month)]
 
 st.sidebar.markdown("---")
 if st.sidebar.button("🔄 Atualizar Dados", width="stretch"):
@@ -17311,6 +18209,8 @@ st.markdown(
     <div class="top-status-strip">
         <span class="chip">{label_visao}</span>
         <span class="sep">·</span>
+        <span>Exercício: <b>{rotulo_exercicio}</b></span>
+        <span class="sep">·</span>
         <span>Período: <b>{label_periodo_kpi}</b></span>
         <span class="sep">·</span>
         <span>Controladoria B&amp;A · Painel Financeiro</span>
@@ -17340,6 +18240,11 @@ def _avaliar_alertas_controladoria(
     # Se o período inclui o mês corrente, o orçamento entra só na fração de
     # dias já decorridos -- senão o alerta dispararia todo mês, sempre.
     hoje_alerta = datetime.now(FUSO_BR).date()
+    # O alerta mede o RITMO ATÉ HOJE: mês que ainda não começou sai dos dois
+    # lados da conta -- do orçado (não tem dia decorrido) e do realizado (um
+    # lançamento antecipado de janeiro não é gasto de dezembro).
+    _futuros_alerta = meses_que_nao_comecaram(colunas_periodo, hoje_alerta)
+    colunas_periodo = [c for c in colunas_periodo if c not in _futuros_alerta]
     ebitda_real = get_valor_consolidado_multi(list_real, "11 - EBITDA", colunas_periodo)
     ebitda_orc = _orcado_proporcional(
         list_orc, "11 - EBITDA", colunas_periodo, list(m_map_alertas.values()), hoje_alerta
@@ -17461,6 +18366,10 @@ def _avaliar_alertas_departamento(
     alertas = []
     hoje_dep = datetime.now(FUSO_BR).date()
     colunas_ano = list(m_map_alertas.values())
+    # Ritmo até hoje: mês que ainda não começou fica fora do orçado e do
+    # realizado (ver _avaliar_alertas_controladoria).
+    _futuros_dep = meses_que_nao_comecaram(colunas_periodo, hoje_dep)
+    colunas_periodo = [c for c in colunas_periodo if c not in _futuros_dep]
 
     # --- 1. Gasto total do departamento contra o ritmo orçado ---
     gasto_real = abs(sum(
@@ -17558,6 +18467,21 @@ def _avaliar_alertas_departamento(
     return alertas
 
 
+# Período com meses que ainda não começaram: o título diz até onde vai o ritmo.
+_ressalva_alertas = ressalva_do_ritmo(
+    cols_kpi, datetime.now(FUSO_BR).date(), {coluna: nome for nome, coluna in m_map.items()}
+)
+if _ressalva_alertas == RESSALVA_PERIODO_NAO_COMECOU:
+    # O período INTEIRO está no futuro (2027 aberto em dezembro de 2026). Um
+    # aviso só, acima das abas, em vez de uma ressalva em cada uma: todas elas
+    # comparam o orçado cheio com os poucos lançamentos antecipados, e sem o
+    # aviso a tela lê como "economia de 100%" e "projeção anual zero".
+    st.info(
+        "📅 **Este período ainda não começou.** As abas abaixo mostram o orçado contra os lançamentos "
+        "antecipados (competência futura) que já estão na planilha — por isso quase tudo aparece como "
+        "economia de 100% e as projeções pela média dão zero. A leitura passa a valer quando o primeiro "
+        f"mês abrir (os dados chegam D+{DIAS_DEFASAGEM_DADOS})."
+    )
 if departamento_ativo:
     if linhas_departamento_resolvidas:
         _nome_dept_alerta = _nome_departamento_curto(departamento_ativo)
@@ -17567,7 +18491,7 @@ if departamento_ativo:
             _nome_dept_alerta, limite_estouro_conta_cfg, valor_minimo_conta_cfg,
         )
         _renderizar_painel_alertas(
-            _alertas_dept, titulo=f"Alertas de {_nome_dept_alerta} · {label_periodo_kpi}"
+            _alertas_dept, titulo=f"Alertas de {_nome_dept_alerta} · {label_periodo_kpi}{_ressalva_alertas}"
         )
 else:
     _col_nome_alerta = "Nome" if "Nome" in df_ref.columns else df_ref.columns[0]
@@ -17577,7 +18501,7 @@ else:
         limite_desvio_ebitda_cfg, limite_estouro_conta_cfg, valor_minimo_conta_cfg,
     )
     _renderizar_painel_alertas(
-        _alertas_controladoria, titulo=f"Alertas de {label_visao} · {label_periodo_kpi}"
+        _alertas_controladoria, titulo=f"Alertas de {label_visao} · {label_periodo_kpi}{_ressalva_alertas}"
     )
 
 
@@ -18158,7 +19082,8 @@ def forecast_rolling_do_ano(valor_real, valor_orc, colunas_ano, hoje_dados, mese
 # filhos). Escrever por cima delas mata a soma da planilha inteira. O gerador
 # só toca nas linhas de valor, e reescreve a fórmula das outras exatamente
 # como estava.
-PADRAO_LINHA_DRE = re.compile(r"^\s*\d+(\.\d+)*\s*[-–]\s")
+# (PADRAO_LINHA_DRE, que separa linha da DRE de plano de contas, está definido
+# junto dos leitores de planilha, na seção dos EXERCÍCIOS.)
 
 DIRECIONADORES_2027 = [
     "Inflação (IPCA)",
@@ -19370,7 +20295,8 @@ def planos_do_diario_sem_par_no_modelo(df_diario, estrutura, meses_ano):
     return tabela.sort_values("Total no ano", key=lambda c: c.abs(), ascending=False).reset_index(drop=True)
 
 
-@st.cache_data(ttl=None, max_entries=1)
+# 30/12/2026: de 1 para 3 entradas, uma por exercício (como o carregar_diario).
+@st.cache_data(ttl=None, max_entries=3)
 def carregar_dre_mensal(path_r):
     """Lê a aba DRE_MENSAL da planilha Realizado: formato LONGO, uma linha por
     (mês, linha da DRE, unidade), com a coluna "Nome Aba" dizendo a aba de
@@ -19379,6 +20305,13 @@ def carregar_dre_mensal(path_r):
     (pedido de 12/10/2026). Devolve DataFrame com Mês, Linha, Aba, Valor; vazio
     se a aba não existir."""
     colunas = ["Mês", "Linha", "Aba", "Valor"]
+    # Exercício de mais de um ano: a DRE_MENSAL de cada planilha é lida (e
+    # guardada) sozinha, e aqui só se costuram as prontas -- como no DIÁRIO.
+    partes = partes_do_caminho(path_r)
+    if len(partes) > 1:
+        return listas_dos_exercicios_juntas(
+            [(ano, carregar_dre_mensal(caminho_do_ano)) for ano, caminho_do_ano in partes], colunas
+        )
     df = ler_aba_excel(path_r, ("DRE_MENSAL", "DRE MENSAL", "DRE Mensal", "DRE_Mensal"))
     if df is None or df.empty:
         return pd.DataFrame(columns=colunas)
@@ -19426,7 +20359,8 @@ def dre_mensal_das_abas(dados_por_aba, meses_ano):
     return pd.DataFrame(linhas, columns=["Mês", "Linha", "Aba", "Valor"])
 
 
-@st.cache_data(ttl=None, max_entries=1)
+# 30/12/2026: de 1 para 3 entradas, uma por exercício.
+@st.cache_data(ttl=None, max_entries=3)
 def carregar_orcado_das_unidades(path_o, abas):
     """{aba: DataFrame do orçado da unidade} lido UMA vez. Tem cache próprio
     para não disputar o cache (de uma entrada) dos outros carregadores."""
@@ -20743,8 +21677,11 @@ def _painel_dept_comercial(ctx):
     # quanto do período já passou. É a leitura de quem administra um
     # orçamento fechado e precisa saber se ele chega até dezembro.
     _consumo = (meta_real / meta_orc * 100) if meta_orc else float("nan")
+    # O ano é o do PERÍODO que está na tela, não o do calendário: olhando 2026
+    # em janeiro de 2027 o ano já passou inteiro, e não "1%".
     _hoje_com = datetime.now(FUSO_BR).date()
-    _decorrido = _hoje_com.timetuple().tm_yday / (366 if _hoje_com.year % 4 == 0 else 365) * 100
+    _ano_com = int(str(colunas[-1])[3:]) if colunas else _hoje_com.year
+    _decorrido = fracao_do_ano_decorrida(_ano_com, _hoje_com) * 100
     st.markdown(
         faixa_metricas_html([
             ("Consumo do orçamento",
@@ -21463,7 +22400,7 @@ with tab1:
                     st.info("Sem valores no período selecionado para montar o gráfico.")
 
             with col_evol_dept:
-                st.markdown('<div class="section-title">📈 Evolução Mensal (Ano Completo)</div>', unsafe_allow_html=True)
+                st.markdown(f'<div class="section-title">📈 Evolução Mensal ({titulo_serie_completa})</div>', unsafe_allow_html=True)
                 meses_evol_real = [
                     sum(get_valor_consolidado_multi(list_df_real, l, [m_col], exato_linha_sintetica=True) for l in linhas_departamento_raiz)
                     for m_col in m_map.values()
@@ -21628,7 +22565,9 @@ with tab1:
         # primeira tela; o detalhe fica no Diagnóstico Executivo.
         _margem_ano_val = None
         try:
-            _colunas_ano_vg = list(m_map.values())
+            # As colunas do ANO DE REFERÊNCIA: no exercício duplo o m_map tem
+            # 24 meses, e "o ano" não pode ser a soma de dois.
+            _colunas_ano_vg = list(colunas_ano_ref)
             _deltas_ano_vg = {}
             if _df_fech_kpi is not None and not _erro_fech_kpi and not _df_fech_kpi.empty:
                 _hoje_cal_vg = datetime.now(FUSO_BR).date()
@@ -21641,12 +22580,16 @@ with tab1:
                 lambda linha, col: get_valor_consolidado_multi(list_df_orc, linha, [col]),
                 _colunas_ano_vg, datetime.now(FUSO_BR).date() - timedelta(days=DIAS_DEFASAGEM_DADOS),
                 meses_base=3, deltas_por_mes=_deltas_ano_vg)
-            _margem_ano_val = _fc_vg["margem"]["forecast"]
+            # Sem nenhum mês FECHADO não há base para projetar o ano: em
+            # janeiro o "ano previsto" seria só o mês em aberto esticado, e
+            # um número desses no cartão engana mais do que informa.
+            _margem_ano_val = _fc_vg["margem"]["forecast"] if _fc_vg["fechados"] else None
         except Exception:                                            # noqa: BLE001
             _margem_ano_val = None
         if _margem_ano_val is not None:
             _margem_sub = ((_margem_sub if _margem_proj_val is not None else "Período")
-                           + f" · Ano previsto: {_margem_ano_val:.1f}%")
+                           + (f" · {ano_referencia} previsto: {_margem_ano_val:.1f}%" if exercicio_duplo
+                              else f" · Ano previsto: {_margem_ano_val:.1f}%"))
             _cor_sub_margem = _cor_sub_margem or COLORS["warning"]
 
         st.markdown(
@@ -21678,7 +22621,10 @@ with tab1:
         # aparece, como sempre foi para período sem o mês da referência.
         _hoje_ritmo = (datetime.now(FUSO_BR).date()
                        - timedelta(days=DIAS_DEFASAGEM_DADOS))
-        _fatos_ritmo = fatos_do_ritmo(list_df_real, list_df_orc, cols_kpi, meses_cols, m_map, _hoje_ritmo)
+        # Com o HISTÓRICO: os números do mês são os mesmos (vêm da planilha do
+        # exercício); o que muda é a chance de bater a meta, que em janeiro
+        # passa a ter os meses do ano anterior para se apoiar.
+        _fatos_ritmo = fatos_do_ritmo(list_df_real_hist, list_df_orc_hist, cols_kpi, meses_cols_hist, m_map, _hoje_ritmo)
         if _fatos_ritmo is not None:
             # A conta é da fatos_do_ritmo (pura): aqui só se desempacota e se
             # escolhem as cores. É a MESMA função que o briefing das 7h roda.
@@ -21814,16 +22760,22 @@ with tab1:
         _col_corrente_vg = f"{_hoje_cal.month:02d}/{_hoje_cal.year}"
         _nome_corrente_vg = next((n for n, c in m_map.items() if c == _col_corrente_vg), _col_corrente_vg)
 
+        # Lê das listas COM HISTÓRICO: para os meses do exercício o valor é o
+        # mesmo de list_df_real/list_df_orc, e é o que deixa a narrativa
+        # alcançar os mesmos meses do ano anterior (ano contra ano).
         def _valor_vg(lado, linha, cols, exato=False):
             return get_valor_consolidado_multi(
-                list_df_orc if lado == "orc" else list_df_real, linha, cols,
+                list_df_orc_hist if lado == "orc" else list_df_real_hist, linha, cols,
                 exato_linha_sintetica=exato)
 
         # Quais lojas explicam o gap (uma aba por loja no mesmo Excel) e ano a
-        # ano (acorda quando a planilha tiver as colunas do ano anterior).
+        # ano (acorda quando há as colunas do ano anterior no histórico).
         # Em cache (30/10/2026): são 21 lojas varridas conta a conta, e o
         # resultado é uma lista curta que só muda com os dados ou o período.
-        _cols_fech_vg = [c for c in cols_kpi if c != _col_corrente_vg]
+        # Fechado é o que já TERMINOU: nem o mês corrente, nem os que ainda
+        # não começaram (ver meses_que_nao_comecaram).
+        _nao_comecaram_vg = meses_depois_de(cols_kpi, _col_corrente_vg)
+        _cols_fech_vg = [c for c in cols_kpi if c != _col_corrente_vg and c not in _nao_comecaram_vg]
         _lojas_gap_vg = None
         try:
             _lojas_vg = list(VISOES_CONSOLIDADAS["DRE CONSOLIDADO"])   # as 21 unidades, nunca uma visão consolidada
@@ -21832,7 +22784,7 @@ with tab1:
         except Exception as _erro_lojas:   # noqa: BLE001 -- loja sem aba não derruba a Visão Geral
             _lojas_gap_vg = None
         _cols_ano_ant_vg = [f"{c[:2]}/{int(c[3:]) - 1}" for c in _cols_fech_vg]
-        _cols_ano_ant_vg = [c for c in _cols_ano_ant_vg if list_df_real and c in list_df_real[0].columns] or None
+        _cols_ano_ant_vg = [c for c in _cols_ano_ant_vg if c in _df_ref_hist.columns] or None
         _fatos_vg = montar_fatos_executivos(
             _valor_vg, _linhas_vg, cols_kpi, _col_corrente_vg, _nome_corrente_vg,
             pendencias=_det_fech, ritmo=_fatos_ritmo, margem_proj=_margem_proj_val,
@@ -22069,7 +23021,18 @@ with tab1:
                 xaxis=dict(tickangle=-45, gridcolor="rgba(0,0,0,0)", fixedrange=True, automargin=True),
                 yaxis=dict(showticklabels=False, gridcolor="rgba(0,0,0,0)", fixedrange=True),
             )
-            st.plotly_chart(fig_waterfall, width="stretch", config=CONFIG_PLOTLY_TRAVADO)
+            if rec_bruta:
+                st.plotly_chart(fig_waterfall, width="stretch", config=CONFIG_PLOTLY_TRAVADO)
+            else:
+                # Sem receita bruta não existe o 100% do bridge (30/12/2026): a
+                # conta dividia por 1 e cada degrau saía como "-4432695%". É o
+                # que se via num período que ainda não começou -- 2027 aberto
+                # em dezembro -- e nos primeiros dias de janeiro, antes de a
+                # DRE do mês chegar.
+                st.info(
+                    "O bridge mede cada degrau em % da receita bruta, e este período ainda não tem "
+                    "receita lançada. Ele aparece assim que a primeira receita entrar."
+                )
 
         with cg2:
             st.markdown('<div class="section-title">Real vs. Orçado (YTD)</div>', unsafe_allow_html=True)
@@ -22274,6 +23237,7 @@ with tab1:
                           "_nome_sem_numero_dre": _nome_sem_numero_dre, "_subgrupos_nivel2": _subgrupos_nivel2,
                           "_resolver_termo_departamento": _resolver_termo_departamento,
                           "_numero_linha_dre": _numero_linha_dre, "narrativa_em_texto": narrativa_em_texto,
+                          "_eh_linha_de_resultado": _eh_linha_de_resultado,
                           "MODELOS_RELATORIO": MODELOS_RELATORIO, "VISOES_CONSOLIDADAS": VISOES_CONSOLIDADAS}
                 _aviso_bp, _bytes_bp = "", b""
                 if _dep_bp:
@@ -22298,7 +23262,7 @@ with tab1:
                         _fatos_bp = _bf.fatos_do_departamento(_valor_bp, _linhas_bp, cols_kpi, _col_corr_bp,
                                                               _dep_bp, _ns_bp, rotulo_periodo=label_periodo_kpi)
                         _itens_bp = _bf.narrativa_departamento(_fatos_bp, _ns_bp)
-                        _series_bp = _bf.series_departamento(_valor_bp, _linhas_bp, m_map, ate_mes=_hoje_bp.month)
+                        _series_bp = _bf.series_departamento(_valor_bp, _linhas_bp, m_map, ate_mes=coluna_do_mes(_hoje_bp))
                         _bytes_bp = _bp.montar_board_pack(_fatos_bp, _itens_bp, _series_bp, _hoje_bp, _ns_bp,
                                                           modo="departamento")
                 else:
@@ -22306,7 +23270,7 @@ with tab1:
                     _fatos_bp["responsaveis"] = _bf.responsaveis_por_conta(_ns_bp, _linhas_vg)
                     _itens_bp = _itens_vg
                     _series_bp = _bf.series_mensais(_ns_bp, list_df_real, list_df_orc, list(meses_cols), m_map,
-                                                    ate_mes=_hoje_bp.month)
+                                                    ate_mes=coluna_do_mes(_hoje_bp))
                     _bytes_bp = _bp.montar_board_pack(_fatos_bp, _itens_bp, _series_bp, _hoje_bp, _ns_bp)
                 if _aviso_bp:
                     st.info(_aviso_bp)
@@ -22977,7 +23941,7 @@ with tab3:
 
         bloco_lancamentos_da_linha_dre(
             list(linhas_hist), _pedida_lanc_hist, diario_recortado_pela_visao(path_real, abas_para_carregar),
-            dict(m_map), _valor_hist_por_mes_lanc, "hist_lanc", rotulo_periodo="ano completo")
+            dict(m_map), _valor_hist_por_mes_lanc, "hist_lanc", rotulo_periodo=titulo_serie_completa.lower())
     else:
         st.caption("🧾 Os lançamentos do DIÁRIO só existem na base Realizado.")
 
@@ -23035,7 +23999,7 @@ if departamento_ativo:
         else:
             st.caption(
                 "Como os custos deste departamento pesam no resultado da empresa, e como eles "
-                "vêm se comportando mês a mês ao longo do ano completo."
+                f"vêm se comportando mês a mês ao longo do {titulo_serie_completa.lower()}."
             )
             st.markdown("<br>", unsafe_allow_html=True)
 
@@ -23103,7 +24067,7 @@ if departamento_ativo:
                 st.plotly_chart(fig_rank_dept, width="stretch", config=CONFIG_PLOTLY_TRAVADO)
 
             with col_desvio_dept:
-                st.markdown('<div class="section-title">📐 Desvio Mensal vs. Orçado (Ano Completo)</div>', unsafe_allow_html=True)
+                st.markdown(f'<div class="section-title">📐 Desvio Mensal vs. Orçado ({titulo_serie_completa})</div>', unsafe_allow_html=True)
                 desvios_mensais = []
                 for m_col in m_map.values():
                     v_r_mes = sum(get_valor_consolidado_multi(list_df_real, l, [m_col], exato_linha_sintetica=True) for l in linhas_departamento_raiz)
@@ -23185,7 +24149,8 @@ if not departamento_ativo and tab_exec is not None:
             renderizar_painel_tv(
                 path_orc, path_real, abas_disponiveis, foco="despesas", embutido=True,
                 filtros_externos={"vaga_tipo": _col_exec_tipo, "orc": list_df_orc, "real": list_df_real,
-                                  "abas": abas_para_carregar, "colunas": cols_kpi})
+                                  "abas": abas_para_carregar, "colunas": cols_kpi},
+                exercicio=exercicio_ativo)
 
 if not departamento_ativo and tab_diag is not None:
     with tab_diag:
@@ -23613,23 +24578,32 @@ if not departamento_ativo and tab_diag is not None:
             )
         limiar_sigma = {"Alta (1,5σ)": 1.5, "Média (2σ)": 2.0, "Baixa (3σ)": 3.0}[sensibilidade_anom]
 
-        colunas_hist_anom = list(m_map.values())
+        # A série vem COM HISTÓRICO (30/12/2026): o último mês com movimento
+        # é comparado com os anteriores, e em janeiro os anteriores estão no
+        # ano passado. Num exercício sem ano anterior, é o próprio m_map.
+        colunas_hist_anom = list(m_map_hist.values())
         anomalias = []
         contas_avaliadas_anom = 0
         if len(colunas_hist_anom) >= 4:
             for linha in linhas_custo_folha_diag:
                 serie_mensal = [
-                    (nome, abs(get_valor_consolidado_multi(
-                        list_df_real, linha, [col], exato_linha_sintetica=True)))
-                    for nome, col in m_map.items()
+                    (nome, col, abs(get_valor_consolidado_multi(
+                        list_df_real_hist, linha, [col], exato_linha_sintetica=True)))
+                    for nome, col in m_map_hist.items()
+                    if (int(col[3:]), int(col[:2])) <= (_hoje_periodo.year, _hoje_periodo.month)
                 ]
-                serie_com_dado = [(n, v) for n, v in serie_mensal if v > 0]
-                if len(serie_com_dado) < 4:
+                serie_com_dado = [(n, c, v) for n, c, v in serie_mensal if v > 0]
+                # O mês avaliado tem de ser DO EXERCÍCIO: o histórico serve de
+                # base, não de assunto (sem isto, o painel de 2027 em janeiro
+                # listaria as anomalias de dezembro de 2026).
+                if len(serie_com_dado) < 4 or serie_com_dado[-1][1] not in colunas_validas:
                     continue
                 contas_avaliadas_anom += 1
-                # O último mês com movimento é comparado com os anteriores
-                mes_anom, ultimo_valor = serie_com_dado[-1]
-                anteriores = [v for _, v in serie_com_dado[:-1]]
+                # O último mês com movimento é comparado com os anteriores --
+                # no máximo os DOZE meses com movimento antes dele (com um ano
+                # só, são todos os anteriores, como sempre foi).
+                mes_anom, _col_anom, ultimo_valor = serie_com_dado[-1]
+                anteriores = [v for _, _, v in serie_com_dado[:-1]][-12:]
                 media_ant = sum(anteriores) / len(anteriores)
                 variancia = sum((v - media_ant) ** 2 for v in anteriores) / len(anteriores)
                 desvio_padrao = variancia ** 0.5
@@ -23645,7 +24619,7 @@ if not departamento_ativo and tab_diag is not None:
                         "Variação": ultimo_valor - media_ant,
                         "Var. %": ((ultimo_valor - media_ant) / media_ant * 100) if media_ant else 0,
                         "Desvios": z,
-                        "Historico": [v for _, v in serie_com_dado],
+                        "Historico": [v for _, _, v in serie_com_dado[-13:]],
                     })
 
         if len(colunas_hist_anom) < 4:
@@ -23754,7 +24728,7 @@ if not departamento_ativo and tab_diag is not None:
                 subiu = linha_anom["Variação"] > 0
                 cor_anom = COLORS["negative"] if subiu else COLORS["positive"]
                 nome_conta_anom = str(linha_anom["Conta"])
-                mes_curto_anom = str(linha_anom["Mês"])[:3].upper()
+                mes_curto_anom = rotulo_curto_do_mes(linha_anom["Mês"]).upper()
                 pct_anom = f'{abs(linha_anom["Var. %"]):,.0f}'.replace(",", ".")
                 _linhas_anom.append(
                     f'<div class="anom-item" style="--anom-cor:{cor_anom};">'
@@ -23830,7 +24804,8 @@ que ainda não entrou.
         # =====================================================================
         # 4. FORECAST ROLLING — REPROJEÇÃO DO ANO
         # =====================================================================
-        st.markdown('<div class="section-title">🔄 Forecast Rolling do Ano</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-title">🔄 Forecast Rolling do Ano'
+                    + (f" — {ano_referencia}" if exercicio_duplo else "") + '</div>', unsafe_allow_html=True)
         st.caption(
             "O orçamento foi feito antes do ano começar e vai perdendo aderência com o tempo. "
             "O forecast rolling substitui os meses que ainda não aconteceram por uma projeção baseada "
@@ -23848,7 +24823,8 @@ que ainda não entrou.
         meses_base_fc = {"Média dos últimos 3 meses": 3, "Média dos últimos 6 meses": 6,
                          "Média de todo o realizado": 99}[base_forecast]
 
-        colunas_ano_fc = list(m_map.values())
+        # O forecast é do ANO DE REFERÊNCIA (no exercício duplo, um dos dois).
+        colunas_ano_fc = list(colunas_ano_ref)
         _nome_mes_fc = {col: nome for nome, col in m_map.items()}
 
         # O que ainda falta lançar nos meses fechados (12/11/2026): a mesma
@@ -23882,8 +24858,14 @@ que ainda não entrou.
                        f"{fc['dias_decorridos']} de {fc['dias_mes']} dias lançados (D+{DIAS_DEFASAGEM_DADOS})"
                        if fc["aberto"] else "nenhum mês em aberto")
 
-        if meses_fechados_fc == 0 and not fc["aberto"]:
-            st.info("Ainda não há meses realizados suficientes para projetar o fechamento do ano.")
+        if meses_fechados_fc == 0:
+            # Sem mês fechado não há base: o que resta do ano seria projetado
+            # por uma média de zero meses, e o "forecast do ano" sairia igual
+            # ao mês em aberto (janeiro, todo ano, cai aqui).
+            st.info(
+                f"Ainda não há mês fechado em {ano_referencia} para servir de base. O forecast do ano aparece "
+                "assim que o primeiro mês fechar"
+                + (f" — por enquanto, {_aberto_txt[0].lower() + _aberto_txt[1:]}." if fc["aberto"] else "."))
         else:
             def _pct_txt_fc(v, casas=1):
                 return "—" if v is None else f"{v:.{casas}f}%".replace(".", ",")
@@ -24009,7 +24991,7 @@ que ainda não entrou.
             st.caption(" ".join(_legenda_fc))
 
             # ---- Gráfico: lançado x ajustado/projetado x orçado, mês a mês ----
-            rotulos_meses_fc = [nome[:3].upper() for nome in m_map.keys()]
+            rotulos_meses_fc = [rotulo_curto_do_mes(nome).upper() for nome in m_map_ano_ref.keys()]
             serie_lancada_graf = [s["lancado"] for s in fc["series"]]
             # A linha projetada parte do último mês fechado (ajustado) e segue
             # pelo mês em aberto e pelos que faltam.
@@ -24218,22 +25200,26 @@ if not departamento_ativo:
                 help="Aplica uma variação percentual sobre os meses projetados.",
             )
 
-        meses_todos = list(m_map.keys())
+        # Projeção ANUAL: os meses são os do ano de referência (no exercício
+        # duplo o m_map tem os dois anos, e a "meta anual" somaria 24 meses).
+        meses_todos = list(m_map_ano_ref.keys())
 
         meses_realizados_cols = (
-            cols_kpi if tipo_periodo == "Mês Selecionado"
+            [c for c in cols_kpi if c in colunas_ano_ref] if tipo_periodo == "Mês Selecionado"
             else [m_map[m] for m in meses_todos if get_valor_consolidado_multi(list_df_real, termo_metrica, [m_map[m]]) != 0]
         )
 
         if not meses_realizados_cols:
-            meses_realizados_cols = list(m_map.values())[:7]
+            # Nada realizado ainda: valem os meses do ano que já começaram
+            # (era um corte fixo nos sete primeiros, qualquer que fosse a data).
+            meses_realizados_cols = meses_decorridos_do_ano(colunas_ano_ref, ano_referencia, _hoje_periodo)
 
         num_meses_realizados = len(meses_realizados_cols)
 
         val_real_acumulado = get_valor_consolidado_multi(list_df_real, termo_metrica, meses_realizados_cols)
         val_orc_acumulado = get_valor_consolidado_multi(list_df_orc, termo_metrica, meses_realizados_cols)
 
-        val_orc_anual_total = get_valor_consolidado_multi(list_df_orc, termo_metrica, colunas_validas)
+        val_orc_anual_total = get_valor_consolidado_multi(list_df_orc, termo_metrica, colunas_ano_ref)
 
         media_mensal_real = val_real_acumulado / num_meses_realizados if num_meses_realizados > 0 else 0
         fator_performance = (val_real_acumulado / val_orc_acumulado) if val_orc_acumulado != 0 else 1.0
@@ -24432,7 +25418,7 @@ if not departamento_ativo:
                 help='Ex.: se estressar "Vendas", marque aqui os custos variáveis que sobem/descem junto.',
             )
 
-        periodo_estresse = colunas_validas  # ano completo com dados válidos no escopo atual
+        periodo_estresse = colunas_ano_ref  # o ano de referência inteiro, com dados válidos no escopo atual
 
         def _valor_linha_stress(termo):
             return get_valor_consolidado_multi(list_df_real, termo, periodo_estresse, exato_linha_sintetica=True)
@@ -25132,7 +26118,11 @@ if tab_orc is not None:
             else:
                 _comp_rev = _disponiveis[-1]
                 _n_total = int((_pers_rev == _comp_rev).sum())
-                _rev = revisao_de_lancamentos_em_cache(path_real, str(_comp_rev))
+                # A revisão compara a competência com o PADRÃO dos meses
+                # anteriores -- e em janeiro eles estão no DIÁRIO do ano
+                # passado. O caminho com histórico traz os dois.
+                _rev = revisao_de_lancamentos_em_cache(
+                    realizado_com_historico(exercicio_ativo, path_real), str(_comp_rev))
                 _valor_rev = float(pd.to_numeric(_rev["Valor Bruto"], errors="coerce").abs().sum()) if not _rev.empty else 0.0
                 st.markdown(render_kpi_row([
                     dict(label="COMPETÊNCIA MONITORADA", value=_comp_rev.strftime("%m/%Y"), value_color=COLORS["primary"],
@@ -25181,7 +26171,9 @@ if tab_orc is not None:
             _col_nome_esc = "Nome" if "Nome" in _df_esc.columns else _df_esc.columns[0]
             # Só o SEMESTRE corrente (14/09/2026): o passado já foi tratado; o que
             # interessa é o que ainda pode ser tirado antes do fechamento.
-            _hoje_esc = datetime.now(FUSO_BR).date()
+            # O semestre é o do ANO DE REFERÊNCIA (30/12/2026): num ano já
+            # encerrado, o segundo; no ano em curso, o de hoje.
+            _hoje_esc = data_de_referencia_no_ano(ano_referencia, datetime.now(FUSO_BR).date())
             _meses_semestre = range(1, 7) if _hoje_esc.month <= 6 else range(7, 13)
             _meses_esc = [c for c in meses_cols if c in _df_esc.columns
                           and int(c[:2]) in _meses_semestre and int(c[3:]) == _hoje_esc.year]
@@ -25332,12 +26324,14 @@ if tab_orc is not None:
     with tab_int:
         st.markdown('<div class="section-title">🧾 Integridade — DIÁRIO x DRE, EBITDA → caixa e saúde do orçamento</div>',
                     unsafe_allow_html=True)
+        # O ano conferido é o ANO DE REFERÊNCIA (30/12/2026): antes era sempre o
+        # do calendário, e o exercício de 2026 aberto em 2027 vinha sem mês nenhum.
         _hoje_int = datetime.now(FUSO_BR).date()
-        _cols_int = [c for c in meses_cols if int(c[3:]) == _hoje_int.year and int(c[:2]) <= _hoje_int.month]
-        _cols_fech_int = [c for c in _cols_int if int(c[:2]) < _hoje_int.month]
+        _cols_int = meses_decorridos_do_ano(meses_cols, ano_referencia, _hoje_int)
+        _cols_fech_int = meses_fechados_do_ano(meses_cols, ano_referencia, _hoje_int)
         _df_dre_int = next((d for d in list_df_real if d is not None and not d.empty), None)
         # 1) Conciliação DIÁRIO x DRE
-        st.markdown('<div class="section-title" style="margin-top:14px;">1 · Conciliação DIÁRIO x DRE (ano corrente)</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="section-title" style="margin-top:14px;">1 · Conciliação DIÁRIO x DRE ({ano_referencia})</div>', unsafe_allow_html=True)
         st.caption("O DIÁRIO somado por linha da DRE (com as filhas) e mês tem de bater com a DRE da visão, como a consolidação faz. "
                    "Só linhas que o DIÁRIO alimenta entram; CMV/Mercadorias e receita vêm de outra fonte. Aparecem só as diferenças "
                    "acima de R$ 1 e as linhas sem par na DRE. Numa visão parcial, o DIÁRIO é recortado pelos centros de custo das lojas dela.")
@@ -25354,7 +26348,7 @@ if tab_orc is not None:
                      subtext="DIÁRIO ≠ DRE acima de R$ 1", icon="🧾"),
                 dict(label="SEM LINHA NA DRE", value=str(_n_sem), value_color=COLORS["negative"] if _n_sem else COLORS["positive"],
                      subtext="lançamento com Linha DRE que a DRE não tem", icon="❓"),
-                dict(label="MESES CONFERIDOS", value=str(len(_cols_int)), value_color=COLORS["primary"], subtext=f"{_hoje_int.year}", icon="📅"),
+                dict(label="MESES CONFERIDOS", value=str(len(_cols_int)), value_color=COLORS["primary"], subtext=f"{ano_referencia}", icon="📅"),
             ]), unsafe_allow_html=True)
             if _conc.empty:
                 st.success("DIÁRIO e DRE batem em todas as linhas e meses conferidos.")
@@ -25457,7 +26451,8 @@ if tab_orc is not None:
                 _estrutura_rasc, _abas_rasc = ler_estrutura_orcamento(_modelo_2027)
             except Exception as _erro_modelo_rasc:   # noqa: BLE001
                 st.error(f"Não consegui ler a planilha modelo: {_erro_modelo_rasc}")
-        _ano_rasc = int(meses_cols[0][3:]) if meses_cols else datetime.now(FUSO_BR).year
+        # A base do rascunho é o ANO DE REFERÊNCIA; o rascunho é do ano seguinte.
+        _ano_rasc = ano_referencia
         _ano_rasc_prox = _ano_rasc + 1
         st.caption(
             f"Parte do que **{_ano_rasc} realizou** (DRE CONSOLIDADO, as 21 unidades), **descido aos planos de contas da aba DIÁRIO**"
@@ -25472,9 +26467,13 @@ if tab_orc is not None:
         )
         _rc1, _rc2, _rc3, _rc4, _rc5 = st.columns([1, 1.3, 1, 1, 1])
         with _rc1:
-            _mes_hoje_rasc = datetime.now(FUSO_BR).month
+            # Quantos meses da base já fecharam: todos, num ano encerrado; até o
+            # mês passado, no ano em curso (o mês de hoje sozinho dava "0" para
+            # quem montasse o rascunho de 2027 em janeiro de 2027).
+            _n_fech_padrao_rasc = len(meses_fechados_do_ano(
+                colunas_do_exercicio((_ano_rasc,)), _ano_rasc, datetime.now(FUSO_BR).date()))
             _n_fech_rasc = st.number_input(f"Meses de {_ano_rasc} fechados", min_value=1, max_value=12,
-                                           value=min(max(_mes_hoje_rasc - 1, 1), 12), step=1, key="rasc_meses",
+                                           value=min(max(_n_fech_padrao_rasc, 1), 12), step=1, key="rasc_meses",
                                            help="Até qual mês o realizado já está fechado. O resto é projetado.")
         with _rc2:
             _proj_rasc = st.radio("Meses que faltam", ["Média dos fechados", f"Orçado {_ano_rasc}"], horizontal=True,
@@ -26012,8 +27011,8 @@ if tab_orc is not None:
                                    f"Soma das unidades {formata_brl(_soma_un)} · rascunho {formata_brl(_soma_rasc)}.")
                         if abs(_soma_un - _soma_rasc) >= 1.0:
                             st.warning("A soma das unidades não bateu com o rascunho da empresa — me avise, isso não deveria acontecer.")
-                        st.markdown("**De onde veio cada número**: cada célula (unidade × linha × mês) é o realizado 2026 daquela unidade naquele "
-                                    f"mês (DIÁRIO para plano de contas, DRE_MENSAL para linha sem plano) nos meses fechados, e o orçado 2026 da unidade "
+                        st.markdown(f"**De onde veio cada número**: cada célula (unidade × linha × mês) é o realizado {_ano_rasc} daquela unidade naquele "
+                                    f"mês (DIÁRIO para plano de contas, DRE_MENSAL para linha sem plano) nos meses fechados, e o orçado {_ano_rasc} da unidade "
                                     "nos meses que faltam, corrigidos pela premissa da linha. A memória abaixo traz isso célula a célula.")
                         _cdl1, _cdl2 = st.columns(2)
                         with _cdl1:

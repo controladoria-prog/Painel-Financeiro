@@ -67,7 +67,7 @@ DEPENDENCIAS = {
     "visao_com_participacao": ["_normalizar_nome_aba"],
     "bloco_participacao_no_faturamento": ["participacao_mensal_das_lojas", "participacao_mensal_para_excel_bytes",
                                           "get_valor_consolidado_multi", "formata_brl", "formata_valor_curto",
-                                          "html_compacto", "botao_excel"],
+                                          "html_compacto", "botao_excel", "rotulo_curto_do_mes"],
     "participacao_mensal_das_lojas": ["participacao_das_lojas"],
     "participacao_mensal_para_excel_bytes": ["gravar_valores_calculados"],
     "filtrar_lancamentos_por_texto": ["_sem_acentos_maiusculo"],
@@ -79,14 +79,32 @@ DEPENDENCIAS = {
     "_serie_da_linha_por_numero": ["_indice_dre", "_indice_soma", "_indice_coluna"],
     "_indice_dre": ["memo_por_objeto", "_montar_indice_dre", "_numero_linha_dre"],
     "ler_aba_excel": ["_planilha_aberta"],
-    "_ler_aba_ou_vazio": ["_planilha_aberta"],
-    "_planilha_aberta": ["_abrir_excel"],
+    # 30/12/2026: exercicios -- o leitor entrega so as linhas da DRE e junta os anos.
+    "_ler_aba_ou_vazio": ["_planilha_aberta", "so_linhas_da_dre", "juntar_abas_dos_exercicios"],
+    "_planilha_aberta": ["_abrir_excel", "partes_do_caminho"],
     "_abrir_excel": ["bytes_da_planilha", "motor_excel"],
     "bytes_da_planilha": ["_eh_url"],
-    "carregar_dre_mensal": ["ler_aba_excel"],
-    "carregar_diario": ["ler_aba_excel"],
-    "carregar_tabela_lojas": ["ler_aba_excel"],
-    "carregar_tabela_contas": ["ler_aba_excel"],
+    "carregar_dre_mensal": ["ler_aba_excel", "partes_do_caminho", "listas_dos_exercicios_juntas"],
+    "carregar_diario": ["ler_aba_excel", "partes_do_caminho", "listas_dos_exercicios_juntas", "datas_de_serie_do_excel"],
+    "listas_dos_exercicios_juntas": ["linhas_do_proprio_exercicio"],
+    "carregar_tabela_lojas": ["ler_aba_excel", "sem_marca_de_exercicio"],
+    "carregar_tabela_contas": ["ler_aba_excel", "sem_marca_de_exercicio"],
+    "carregar_dados_abas": ["_planilha_aberta", "_ler_aba_ou_vazio"],
+    "carregar_dados_por_loja": ["_planilha_aberta", "_ler_aba_ou_vazio"],
+    "carregar_orcado_das_unidades": ["_planilha_aberta", "_ler_aba_ou_vazio"],
+    "obter_caminhos_excel": ["normalizar_exercicio", "_planilhas_do_ano", "caminho_composto"],
+    "_planilhas_do_ano": ["url_da_planilha", "_abas_da_planilha"],
+    "_abas_da_planilha": ["_abrir_excel"],
+    "opcoes_de_exercicio": ["anos_com_planilha"],
+    "exercicio_padrao": ["anos_com_planilha"],
+    "rotulo_do_periodo_completo": ["rotulo_do_exercicio"],
+    "meses_decorridos_do_ano": ["colunas_do_ano"],
+    "meses_fechados_do_ano": ["colunas_do_ano"],
+    "legenda_do_periodo": ["colunas_acumuladas_ate"],
+    "fatos_do_ritmo": ["_fator_proporcional_mes_corrente", "get_valor_consolidado_multi", "probabilidade_de_bater_meta"],
+    "_painel_dept_comercial": ["fracao_do_ano_decorrida"],
+    "dados_com_historico": ["exercicio_com_historico", "obter_caminhos_excel", "carregar_dados_abas", "colunas_do_exercicio"],
+    "realizado_com_historico": ["exercicio_com_historico", "obter_caminhos_excel"],
     "memo_por_objeto": ["_tabela_memo", "_tabela_memo_global"],
     "recorte_realizado_projetado": ["memo_por_objeto", "_recorte_realizado_projetado"],
     "_recorte_realizado_projetado": ["_meses_projetado", "grupo_do_projetado", "_classificar_movimento_fin"],
@@ -171,7 +189,16 @@ DEPENDENCIAS = {
     "revisar_lancamentos": ["_chave_historico"],
     "montar_narrativa_executiva": ["_pct_br", "formata_valor_curto", "_lista_pt"],
     "montar_fatos_executivos": ["_subgrupos_nivel2", "_nome_sem_numero_dre",
-                                "ofensores_por_desvio", "_numero_linha_dre"],
+                                "ofensores_por_desvio", "_numero_linha_dre", "meses_depois_de"],
+    "meses_que_nao_comecaram": ["meses_depois_de", "coluna_do_mes"],
+    "ressalva_do_ritmo": ["meses_que_nao_comecaram"],
+    "_avaliar_alertas_controladoria": ["get_valor_consolidado_multi", "_orcado_proporcional", "formata_brl",
+                                       "eh_linha_custos_despesas", "_linhas_raiz_do_conjunto", "_nome_sem_numero_dre",
+                                       "meses_que_nao_comecaram", "_numero_linha_dre", "_linha_pertence_ao_grupo"],
+    "_avaliar_alertas_departamento": ["get_valor_consolidado_multi", "_orcado_proporcional", "formata_brl",
+                                      "_linhas_folha_do_conjunto", "_nome_sem_numero_dre", "meses_que_nao_comecaram",
+                                      "_numero_linha_dre", "_linha_pertence_ao_grupo"],
+    "_orcado_proporcional": ["meses_que_nao_comecaram", "_fator_proporcional_mes_corrente", "get_valor_consolidado_multi"],
     "_deltas_pendentes_do_fechamento": ["_normalizar_coluna_fin"],
     "_linhas_raiz_do_conjunto": ["_eh_linha_de_resultado", "_normalizar_texto"],
     "_eh_linha_de_resultado": ["_normalizar_texto"],
@@ -217,6 +244,14 @@ CONSTANTES_DE_DEPENDENCIA_CONST = {
 }
 CONSTANTES_DE_DEPENDENCIA = {
     "_indice_dre": ["_INDICES_DRE", "_MAX_INDICES_DRE"],
+    # Exercicios (30/12/2026): um par de planilhas por ano.
+    "anos_com_planilha": ["EXERCICIOS"], "normalizar_exercicio": ["EXERCICIOS"],
+    "_planilhas_do_ano": ["EXERCICIOS"], "obter_caminhos_excel": ["ABAS_QUE_NAO_SAO_UNIDADE"],
+    "rotulos_dos_meses": ["NOMES_DOS_MESES"], "legenda_do_periodo": ["NOMES_DOS_MESES"],
+    "exercicio_com_historico": ["EXERCICIOS"],
+    "caminho_composto": ["SEPARADOR_DE_EXERCICIOS"], "partes_do_caminho": ["SEPARADOR_DE_EXERCICIOS"],
+    "so_linhas_da_dre": ["PADRAO_LINHA_DRE"],
+    "ler_aba_excel": ["COLUNA_DO_EXERCICIO"], "sem_marca_de_exercicio": ["COLUNA_DO_EXERCICIO"],
     "_mes_da_planilha": ["MESES_PT_POR_NOME"], "_canal_da_meta": ["CANAIS_DA_META"],
     "_modalidade_da_meta": ["MODALIDADES_DA_META"],
     "normalizar_metas_recebimento": ["CANAIS_DA_META", "MODALIDADES_DA_META"],
@@ -286,6 +321,8 @@ CONSTANTES_DE_DEPENDENCIA = {
                                 "COL_FIN_NUMERO", "COL_FIN_HISTORICO", "COL_FIN_CANAL"],
     "revisar_lancamentos": ["CONTAS_GENERICAS_TRECHOS", "HISTORICOS_IGNORADOS_TRECHOS", "PLANOS_ACESSORIOS_TRECHOS"],
     "montar_fatos_executivos": ["IMPACTO_FECHAMENTO_EBITDA"],
+    "montar_narrativa_executiva": ["NOMES_DOS_MESES"],
+    "ressalva_do_ritmo": ["RESSALVA_PERIODO_NAO_COMECOU"],
     "_deltas_pendentes_do_fechamento": [
         "COL_FECH_ANO", "COL_FECH_MES", "COL_FECH_PROCESSO", "COL_FECH_STATUS",
         "STATUS_OK", "STATUS_NAO_SE_APLICA", "STATUS_PENDENTE",
@@ -4458,14 +4495,17 @@ class TesteMemoriaELeitura(unittest.TestCase):
 
     def test_caches_pesados_guardam_poucas_copias(self):
         """Cada entrada guarda uma copia inteira dos dados de 13 lojas. Oito
-        entradas eram oito copias."""
+        entradas eram oito copias. 30/12/2026: o caminho passou a mudar com o
+        exercicio (2026, 2027 ou os dois), e o teto subiu para caber um jogo
+        por exercicio -- medido com as planilhas reais, as 21 lojas pesam
+        menos de 2 MB por entrada e uma visao, 0,1 MB."""
         import re as _re
-        for funcao in ("carregar_dados_abas", "carregar_dados_por_loja"):
+        for funcao, teto in (("carregar_dados_abas", 6), ("carregar_dados_por_loja", 9)):
             i = FONTE.index(f"def {funcao}(")
             decorador = FONTE[max(0, i - 400):i]
             achado = _re.search(r"max_entries=(\d+)", decorador)
             self.assertIsNotNone(achado, f"{funcao} sem teto")
-            self.assertLessEqual(int(achado.group(1)), 6, f"{funcao} guarda copias demais")
+            self.assertLessEqual(int(achado.group(1)), teto, f"{funcao} guarda copias demais")
 
     def test_guarda_de_memoria_limpa_antes_do_corte(self):
         """850 MB era tarde: o servidor corta perto de 1 GB, manda e-mail e
@@ -5865,8 +5905,15 @@ class TestePainelTV(unittest.TestCase):
         # estranhar a tela.
         # O padrao e semeado na sessao (o multiselect vive dentro do popover,
         # e `default=` nao vale quando a chave ja existe).
-        self.assertIn('st.session_state["tv_sel_meses"] = nomes_meses_tv[: idx_mes_atual + 1]',
+        self.assertIn('st.session_state["tv_sel_meses"] = nomes_meses_tv[idx_inicio_ano_tv: idx_mes_atual + 1]',
                       bloco)
+        # 30/12/2026: os meses e os rotulos saem do exercicio (nao ha mais ano
+        # escrito na funcao) e a troca de exercicio devolve o filtro ao padrao.
+        self.assertIn("meses_cols_tv = colunas_do_exercicio(exercicio)", bloco)
+        self.assertIn("nomes_meses_tv = rotulos_dos_meses(meses_cols_tv, com_ano=len(exercicio) > 1)", bloco)
+        self.assertIn('if st.session_state.get("_tv_exercicio_dos_meses") != exercicio:', bloco)
+        self.assertIn('seletor_de_exercicio(st, "tv_sel_exercicio", rotulo="Exercício")', bloco)
+        self.assertNotIn('"01/2026"', bloco)
 
     def test_os_meses_saem_em_ordem_de_calendario(self):
         """O multiselect devolve na ordem em que a pessoa CLICOU. Escolher
@@ -5887,15 +5934,30 @@ class TestePainelTV(unittest.TestCase):
         bloco = self._bloco_tv()
         self.assertIn("if not meses_ativos_tv:", bloco)
         i = bloco.index("if not meses_ativos_tv:")
-        self.assertIn("nomes_meses_tv[: idx_mes_atual + 1]", bloco[i:i + 400])
+        # 30/12/2026: de janeiro DO ANO do mes de referencia ate ele (com dois
+        # anos na tela o acumulado nao comeca no primeiro mes da lista).
+        self.assertIn("nomes_meses_tv[idx_inicio_ano_tv: idx_mes_atual + 1]", bloco[i:i + 400])
 
     def test_a_legenda_diz_qual_recorte_esta_na_tela(self):
         """Um mes so, acumulado ate X ou meses avulsos sao tres coisas
         diferentes, e a tela de parede nao tem quem pergunte."""
         bloco = self._bloco_tv()
-        self.assertIn('legenda_periodo_tv = f"{meses_ativos_tv[0].capitalize()}', bloco)
-        self.assertIn('f"Acumulado até {meses_ativos_tv[-1].capitalize()}', bloco)
+        self.assertIn("legenda_periodo_tv = legenda_do_periodo(cols_ytd, list(m_map_tv.values()))", bloco)
         self.assertIn('legenda_periodo_tv += " · mês a mês"', bloco)
+        # 30/12/2026: a legenda sai das COLUNAS (funcao pura), e nao dos rotulos --
+        # com dois anos na tela os rotulos ja trazem o ano ("JAN/27").
+        legenda = carregar(["legenda_do_periodo"])["legenda_do_periodo"]
+        ano26 = [f"{m:02d}/2026" for m in range(1, 13)]
+        dois = ano26 + [f"{m:02d}/2027" for m in range(1, 13)]
+        self.assertEqual(legenda([], ano26), "Sem dados")
+        self.assertEqual(legenda(["03/2026"], ano26), "Março/2026")
+        self.assertEqual(legenda(ano26[:8], ano26), "Acumulado até Agosto/2026")
+        self.assertEqual(legenda(["02/2026", "05/2026", "06/2026"], ano26), "3 meses · Fevereiro a Junho/2026")
+        # dois anos: o acumulado e do ANO do ultimo mes, e o recorte que atravessa diz os dois anos
+        self.assertEqual(legenda(["01/2027", "02/2027"], dois), "Acumulado até Fevereiro/2027")
+        self.assertEqual(legenda(["11/2026", "12/2026", "01/2027"], dois), "3 meses · Novembro/2026 a Janeiro/2027")
+        self.assertEqual(legenda(dois[:14], dois), "14 meses · Janeiro/2026 a Fevereiro/2027",
+                         "janeiro/26 a fevereiro/27 nao e 'acumulado ate fevereiro'")
 
     def test_no_mes_a_mes_a_rosca_vira_barra_empilhada(self):
         """Rosca compara PROPORCAO, nao evolucao -- e tres roscas lado a lado
@@ -6012,7 +6074,8 @@ class TestePainelTV(unittest.TestCase):
         enchia meia tela de nada e ainda achatava a escala dos meses que
         existem. Conforme o ano anda, eles crescem sozinhos."""
         b = self._bloco_tv()
-        self.assertIn("m_map_ate_hoje = {n: c for i, (n, c) in enumerate(m_map_tv.items())", b)
+        self.assertIn("m_map_ate_hoje = {n: c for n, c in m_map_tv.items()", b)
+        self.assertIn("if meses_cols_tv.index(c) <= idx_mes_atual}", b)
         self.assertIn("for m_nome, c in m_map_ate_hoje.items():", b)
         self.assertEqual(b.count("for m_nome, c in m_map_ate_hoje.items():"), 2,
                          "os DOIS graficos da esquerda tem de usar o recorte")
@@ -6419,12 +6482,15 @@ class TesteMemoriaDoPainel(unittest.TestCase):
         self.assertEqual(faltando, [], "groupby de categoria sem observed=True")
 
     def test_os_caches_grandes_guardam_uma_entrada_so(self):
-        """A base inteira do fluxo e o DIARIO guardam UMA entrada. As abas da
-        DRE sao pequenas (200 linhas) e, com uma entrada so, o Painel de TV, a
-        Visao Geral e a Integridade se expulsavam do cache a cada clique
-        (30/10/2026) -- elas ganham poucas entradas, com teto."""
-        for funcao, teto in (("carregar_diario", "max_entries=1"), ("preparar_fluxo_caixa", "max_entries=1"),
-                             ("carregar_dados_abas", "max_entries=3"), ("carregar_dados_por_loja", "max_entries=6")):
+        """A base inteira do fluxo guarda UMA entrada. As abas da DRE sao
+        pequenas (200 linhas) e, com uma entrada so, o Painel de TV, a Visao
+        Geral e a Integridade se expulsavam do cache a cada clique
+        (30/10/2026) -- elas ganham poucas entradas, com teto.
+        30/12/2026: o DIARIO passa a guardar TRES, uma por exercicio (2026,
+        2027 e os dois juntos): com uma so, quem olha um ano e quem olha o
+        outro reliam o Excel a cada clique. Medido: 2,2 MB por entrada."""
+        for funcao, teto in (("carregar_diario", "max_entries=3"), ("preparar_fluxo_caixa", "max_entries=1"),
+                             ("carregar_dados_abas", "max_entries=6"), ("carregar_dados_por_loja", "max_entries=9")):
             i = FONTE.index(f"def {funcao}(")
             # SO o decorador imediatamente acima: uma janela de 700 caracteres
             # alcancava o decorador de OUTRA funcao e passava mesmo com este
@@ -8262,7 +8328,9 @@ class TesteRevisaoDeLancamentos(unittest.TestCase):
     def test_a_aba_existe_so_na_controladoria(self):
         self.assertIn('"🔎 Revisão de Lançamentos",', FONTE)
         self.assertIn("tab_rev = None   # Revisão de lançamentos é operação da Controladoria", FONTE)
-        self.assertIn("revisao_de_lancamentos_em_cache(path_real, str(_comp_rev))", FONTE)
+        # 30/12/2026: a revisao compara com os meses anteriores, e em janeiro
+        # eles estao no DIARIO do ano passado -- o caminho vem com historico.
+        self.assertIn("revisao_de_lancamentos_em_cache(\n                    realizado_com_historico(exercicio_ativo, path_real), str(_comp_rev))", FONTE)
         self.assertIn('carregar_dados_por_loja(path_orc, path_real, ["ESCRIT MATRIZ 6037", "DRE CONSOLIDADO"])', FONTE,
                       "o monitor do escritorio (grupos 1-7) mora na aba de revisao; o DRE CONSOLIDADO vem "
                       "na mesma chamada porque o cache guarda uma entrada so")
@@ -10196,7 +10264,8 @@ class TestePainelExecutivoNaControladoria(unittest.TestCase):
         i = FONTE.index("if not departamento_ativo and tab_exec is not None:")
         bloco = FONTE[i:FONTE.index("if not departamento_ativo and tab_diag is not None:", i)]
         self.assertIn('filtros_externos={"vaga_tipo": _col_exec_tipo, "orc": list_df_orc, "real": list_df_real,', bloco)
-        self.assertIn('"abas": abas_para_carregar, "colunas": cols_kpi})', bloco)
+        self.assertIn('"abas": abas_para_carregar, "colunas": cols_kpi},\n                exercicio=exercicio_ativo)', bloco,
+                      "a aba desenha os meses do exercicio da barra lateral")
         self.assertIn("{label_visao}** · {label_periodo_kpi}", bloco, "a aba diz o que esta mostrando")
         self.assertNotIn("independentes da barra lateral", bloco)
         j = FONTE.index("def renderizar_painel_tv(")
@@ -10247,7 +10316,7 @@ class TestePainelExecutivoNaControladoria(unittest.TestCase):
         self.assertIn("st.columns(\n            [2.4, 1.15, 1.5, 1.0, 1.1], vertical_alignment=\"center\"", corpo)
         self.assertIn('_sub_tv = f"{legenda_periodo_tv} · atualiza sozinho a cada {ROTULO_INTERVALO_TV}"', corpo)
         self.assertIn("list_df_orc_tv, list_df_real_tv = carregar_dados_abas(path_orc, path_real, abas_para_tv)", corpo)
-        self.assertIn("renderizar_painel_tv(path_orc, path_real, abas_disponiveis,\n                         foco=str(st.query_params.get(\"foco\") or \"geral\"))", FONTE)
+        self.assertIn("renderizar_painel_tv(path_orc, path_real, abas_disponiveis,\n                         foco=str(st.query_params.get(\"foco\") or \"geral\"), exercicio=exercicio_ativo)", FONTE)
 
     def test_botao_saiu_da_barra_lateral_da_controladoria(self):
         # Sobra um so: o da barra lateral do Financeiro.
@@ -10260,7 +10329,7 @@ class TestePainelExecutivoNaControladoria(unittest.TestCase):
         i = FONTE.index("def renderizar_painel_tv(")
         corpo = FONTE[i:FONTE.index("\nif ", i)]
         self.assertIn("def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco=\"geral\", embutido=False,\n"
-                      "                         filtros_externos=None):", corpo)
+                      "                         filtros_externos=None, exercicio=None):", corpo)
         # a parte de pagina inteira do CSS so existe fora da aba
         i_css = corpo.index("_css_pagina_tv = (")
         trecho_css = corpo[i_css:corpo.index("st.markdown(", i_css)]
@@ -10474,9 +10543,16 @@ class TesteDesempenhoDoPainel(unittest.TestCase):
                              ("carregar_tabela_contas", '("Tabela_Contas",)')):
             j = FONTE.index(f"def {leitor}(")
             self.assertIn(f"ler_aba_excel(path_r, {abas})", FONTE[j:FONTE.index("\ndef ", j + 10)], leitor)
+        # 30/12/2026: quem abre os arquivos para listar as abas e _planilhas_do_ano
+        # (um ano por vez): o Orcado pelo link, o Orcado local se o link falhar,
+        # e o Realizado -- as mesmas tres aberturas de antes, pelos bytes em cache.
+        j_ano = FONTE.index("def _planilhas_do_ano(")
+        corpo = FONTE[j_ano:FONTE.index("\ndef ", j_ano + 10)]
+        self.assertEqual(corpo.count("_abas_da_planilha("), 3)
+        j_abas = FONTE.index("def _abas_da_planilha(")
+        self.assertEqual(FONTE[j_abas:FONTE.index("\ndef ", j_abas + 10)].count("_abrir_excel("), 1)
         j = FONTE.index("def obter_caminhos_excel(")
-        corpo = FONTE[j:FONTE.index("\ndef ", j + 10)]
-        self.assertEqual(corpo.count("_abrir_excel("), 3)
+        self.assertNotIn("_abrir_excel(", FONTE[j:FONTE.index("\ndef ", j + 10)])
         # tudo isso existe ANTES de obter_caminhos_excel rodar (ele roda no meio do modulo)
         for nome in ("def motor_excel(", "MOTOR_EXCEL = motor_excel()", "def bytes_da_planilha(", "def _abrir_excel(",
                      "def ler_aba_excel(", "def _planilha_aberta(", "def _ler_aba_ou_vazio("):
@@ -11579,6 +11655,852 @@ class TesteReguaUnicaDosPercentuais(unittest.TestCase):
             self.assertNotIn('fatos["ebitda_real"] / fatos["rec_real"]', fonte)
             self.assertNotIn("eb_o / rec_o", fonte)
             self.assertIn("Margem EBITDA s/ rec. bruta", fonte)
+
+
+# ============================================================================
+# EXERCICIOS (30/12/2026): um par de planilhas por ano -- 2026, 2027 e os dois
+# ============================================================================
+class TesteExercicios(unittest.TestCase):
+    """30/12/2026: ate 2026 o painel lia UM Orcado e UM Realizado, e o ano
+    estava escrito no codigo (meses, rotulos, nome de arquivo). Com 2027 cada
+    ano tem as suas duas planilhas e o painel escolhe pelo EXERCICIO: (2026,),
+    (2027,) -- cada ano sozinho, independente -- ou (2026, 2027), os dois
+    juntos, com cada mes lido da planilha do seu ano."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ns = carregar([
+            "anos_com_planilha", "normalizar_exercicio", "exercicio_padrao", "opcoes_de_exercicio",
+            "rotulo_do_exercicio", "rotulo_do_periodo_completo", "colunas_do_exercicio", "rotulos_dos_meses",
+            "rotulo_curto_do_mes", "coluna_do_mes", "indice_do_mes_de_referencia", "colunas_do_ano",
+            "colunas_acumuladas_ate", "meses_decorridos_do_ano", "meses_fechados_do_ano", "ano_de_referencia",
+            "data_de_referencia_no_ano", "fracao_do_ano_decorrida", "exercicio_com_historico", "url_da_planilha",
+            "caminho_composto", "partes_do_caminho", "so_linhas_da_dre", "juntar_abas_dos_exercicios",
+            "datas_de_serie_do_excel", "linhas_do_proprio_exercicio", "sem_marca_de_exercicio",
+            "get_valor_consolidado_multi"])
+
+    def test_cadastro_tem_as_duas_planilhas_de_cada_ano(self):
+        cadastro = self.ns["EXERCICIOS"]
+        self.assertEqual(self.ns["anos_com_planilha"](), [2026, 2027])
+        ids = set()
+        for ano, dados in cadastro.items():
+            for chave in ("orcado", "realizado", "pasta_local", "arquivo_orcado", "arquivo_realizado"):
+                self.assertTrue(str(dados.get(chave) or "").strip(), f"{ano}: falta {chave}")
+            ids |= {dados["orcado"], dados["realizado"]}
+            self.assertEqual(self.ns["url_da_planilha"](dados["orcado"]),
+                             f"https://docs.google.com/spreadsheets/d/{dados['orcado']}/export?format=xlsx")
+        self.assertEqual(len(ids), 4, "cada planilha e um arquivo proprio do Drive: quatro IDs diferentes")
+        # os IDs de 2026 sao os que o painel sempre leu
+        self.assertEqual(cadastro[2026]["orcado"], "1x68Eg_6LlSKeFJEGmfhyBfcGgheSrVsl")
+        self.assertEqual(cadastro[2026]["realizado"], "12I0vGpYU_KNhGxAHOMHWAQu3Xkz_EsUZ")
+
+    def test_qualquer_jeito_de_dizer_o_exercicio_vira_a_mesma_tupla(self):
+        n = self.ns["normalizar_exercicio"]
+        for entrada in ((2027, 2026), [2026, 2027], "2026+2027", "2026 + 2027", "2026,2027", "2027 2026", {2026, 2027}):
+            self.assertEqual(n(entrada), (2026, 2027), entrada)
+        self.assertEqual(n(2027), (2027,)); self.assertEqual(n("2026"), (2026,)); self.assertEqual(n((2026,)), (2026,))
+        self.assertEqual(n("2025+2026"), (2026,), "ano sem planilha cai fora")
+        for vazio in (None, "", "abc", 1999, [], True, "2030"):
+            self.assertIsNone(n(vazio), vazio)
+        r = self.ns["rotulo_do_exercicio"]
+        self.assertEqual(r((2026,)), "2026"); self.assertEqual(r((2026, 2027)), "2026 + 2027")
+        # e a funcao que escreve as opcoes do seletor: nao pode desmontar um texto ("2 + 0 + 2 + 6")
+        self.assertEqual(r("2026 + 2027"), "2026 + 2027"); self.assertEqual(r(2027), "2027"); self.assertEqual(r(None), "")
+        self.assertEqual(self.ns["opcoes_de_exercicio"](), [(2026,), (2027,), (2026, 2027)])
+        c = self.ns["rotulo_do_periodo_completo"]
+        self.assertEqual(c((2026,)), "ANO COMPLETO (2026)", "o rotulo de 2026 e o que a tela sempre mostrou")
+        self.assertEqual(c((2027,)), "ANO COMPLETO (2027)")
+        self.assertEqual(c((2026, 2027)), "PERÍODO COMPLETO (2026 + 2027)")
+
+    def test_o_painel_abre_no_ano_da_data_dos_dados(self):
+        """A data que chega aqui ja vem descontada da defasagem (D+2): nos dois
+        primeiros dias de janeiro o que esta entrando ainda e dezembro."""
+        p = self.ns["exercicio_padrao"]
+        self.assertEqual(p(date(2026, 12, 28)), (2026,))
+        self.assertEqual(p(date(2026, 12, 31)), (2026,), "02/01/2027 menos dois dias: ainda 2026")
+        self.assertEqual(p(date(2027, 1, 1)), (2027,), "03/01/2027 menos dois dias: abre em 2027")
+        self.assertEqual(p(date(2027, 8, 15)), (2027,))
+        # ano sem planilha: o mais proximo que tem (nunca um exercicio que nao abre)
+        self.assertEqual(p(date(2025, 6, 1)), (2026,)); self.assertEqual(p(date(2029, 3, 1)), (2027,))
+        self.assertEqual(self.ns["exercicio_com_historico"]((2027,)), (2026, 2027))
+        self.assertEqual(self.ns["exercicio_com_historico"]((2026,)), (2026,), "2025 nao tem planilha")
+        self.assertEqual(self.ns["exercicio_com_historico"]((2026, 2027)), (2026, 2027))
+
+    def test_meses_e_rotulos_saem_do_exercicio(self):
+        cols = self.ns["colunas_do_exercicio"]
+        self.assertEqual(cols((2026,)), [f"{m:02d}/2026" for m in range(1, 13)])
+        self.assertEqual(cols((2026, 2027))[11:14], ["12/2026", "01/2027", "02/2027"])
+        rot = self.ns["rotulos_dos_meses"]
+        self.assertEqual(rot(cols((2027,)))[:3], ["JANEIRO", "FEVEREIRO", "MARÇO"], "um ano so: o nome do mes, como sempre")
+        dois = rot(cols((2026, 2027)), com_ano=True)
+        self.assertEqual((dois[0], dois[11], dois[12], dois[14]), ("JAN/26", "DEZ/26", "JAN/27", "MAR/27"))
+        self.assertEqual(len(set(dois)), 24, "com dois anos os rotulos tem de ser unicos: ha dois janeiros")
+        curto = self.ns["rotulo_curto_do_mes"]
+        self.assertEqual((curto("JANEIRO"), curto("MARÇO"), curto("JAN/27"), curto("Dezembro")), ("Jan", "Mar", "Jan/27", "Dez"))
+        self.assertEqual(self.ns["coluna_do_mes"](date(2027, 3, 9)), "03/2027")
+        self.assertEqual(self.ns["colunas_do_ano"](cols((2026, 2027)), 2027), cols((2027,)))
+
+    def test_mes_de_referencia_e_acumulado_do_ano(self):
+        cols = self.ns["colunas_do_exercicio"]
+        ref = self.ns["indice_do_mes_de_referencia"]
+        c26, c27, dois = cols((2026,)), cols((2027,)), cols((2026, 2027))
+        self.assertEqual(ref(c26, date(2026, 9, 3)), 8, "o mes corrente")
+        self.assertEqual(ref(c26, date(2027, 1, 15)), 11, "2026 aberto em janeiro de 2027 abre em DEZEMBRO, nao em janeiro")
+        self.assertEqual(ref(c27, date(2026, 12, 30)), 0, "exercicio que ainda nao comecou: o primeiro mes")
+        self.assertEqual(ref(c27, date(2027, 1, 4)), 0); self.assertEqual(ref(dois, date(2027, 2, 10)), 13)
+        self.assertEqual(ref([], date(2027, 1, 1)), 0)
+        ytd = self.ns["colunas_acumuladas_ate"]
+        self.assertEqual(ytd(c26, "03/2026"), ["01/2026", "02/2026", "03/2026"])
+        self.assertEqual(ytd(dois, "02/2027"), ["01/2027", "02/2027"], "ate fevereiro/27 sao janeiro e fevereiro de 2027: 2026 fica de fora")
+        self.assertEqual(ytd(dois, "12/2026"), c26)
+        dec, fech = self.ns["meses_decorridos_do_ano"], self.ns["meses_fechados_do_ano"]
+        self.assertEqual(dec(dois, 2026, date(2027, 2, 10)), c26); self.assertEqual(fech(dois, 2026, date(2027, 2, 10)), c26)
+        self.assertEqual(dec(dois, 2027, date(2027, 2, 10)), ["01/2027", "02/2027"])
+        self.assertEqual(fech(dois, 2027, date(2027, 2, 10)), ["01/2027"]); self.assertEqual(fech(c27, 2027, date(2027, 1, 20)), [])
+        self.assertEqual(dec(c27, 2027, date(2026, 12, 30)), [], "ano futuro: nenhum mes decorrido")
+
+    def test_ano_de_referencia_das_visoes_anuais(self):
+        """Forecast do ano, projecao, integridade e rascunho precisam de UM ano."""
+        ano = self.ns["ano_de_referencia"]
+        self.assertEqual(ano(["01/2027"], (2027,), date(2026, 12, 28)), 2027, "um ano so: e ele")
+        dois = (2026, 2027)
+        self.assertEqual(ano(["01/2027", "02/2027"], dois, date(2027, 2, 8)), 2027)
+        self.assertEqual(ano(["10/2026", "11/2026"], dois, date(2027, 2, 8)), 2026, "o ano do ultimo mes do periodo")
+        self.assertEqual(ano(["11/2026", "01/2027"], dois, date(2027, 2, 8)), 2027)
+        self.assertEqual(ano(["01/2026", "12/2027"], dois, date(2026, 12, 28), periodo_completo=True), 2026,
+                         "no periodo completo, o ano em curso pela data dos dados")
+        self.assertEqual(ano([], dois, date(2027, 5, 1)), 2027); self.assertEqual(ano([], dois, date(2030, 5, 1)), 2027)
+        ref = self.ns["data_de_referencia_no_ano"]
+        self.assertEqual(ref(2027, date(2027, 2, 10)), date(2027, 2, 10))
+        self.assertEqual(ref(2026, date(2027, 2, 10)), date(2026, 12, 31), "ano encerrado: o segundo semestre dele")
+        self.assertEqual(ref(2027, date(2026, 12, 30)), date(2027, 1, 1))
+        fr = self.ns["fracao_do_ano_decorrida"]
+        self.assertEqual(fr(2026, date(2027, 1, 4)), 1.0, "olhando 2026 em janeiro de 2027 o ano passou inteiro, e nao 1%")
+        self.assertEqual(fr(2027, date(2026, 12, 30)), 0.0)
+        self.assertAlmostEqual(fr(2027, date(2027, 7, 2)), 183 / 365)
+        self.assertAlmostEqual(fr(2028, date(2028, 12, 31)), 1.0, msg="ano bissexto tem 366 dias")
+
+    def test_caminho_de_dois_anos_vai_e_volta(self):
+        junta, separa = self.ns["caminho_composto"], self.ns["partes_do_caminho"]
+        url26 = "https://docs.google.com/spreadsheets/d/AAA/export?format=xlsx"
+        local27 = r"G:\Drives compartilhados\REPOSITÓRIO\2027\REALIZADO 2027.xlsx"
+        self.assertEqual(junta({2026: url26}), url26, "um ano so: o caminho puro, exatamente como antes")
+        self.assertEqual(separa(url26), [(None, url26)]); self.assertEqual(separa(local27), [(None, local27)])
+        composto = junta({2027: local27, 2026: url26})
+        self.assertIsInstance(composto, str, "continua texto: e argumento dos carregadores e chave dos caches")
+        self.assertEqual(separa(composto), [(2026, url26), (2027, local27)], "em ordem de ano, com : e :// dentro do caminho")
+
+    def test_a_aba_volta_so_com_as_linhas_da_dre(self):
+        """As planilhas de 2027 trazem os planos de contas embaixo de cada linha
+        da DRE. O painel procura linha pelo nome CONTIDO no texto: um plano
+        'Salários' entraria na soma da linha 'Salários' e dobraria o valor."""
+        f = self.ns["so_linhas_da_dre"]
+        df27 = pd.DataFrame({"Nome": ["8 - Despesas Operacionais", "  8.3 - Pessoal", "    8.3.1 - Salários", "    Salários e Ordenados",
+                                      "    13º Salário", None, "% EBITDA", "11 - EBITDA"],
+                             "01/2027": [-100.0, -100.0, -100.0, -100.0, -7.0, None, 0.2, 50.0]})
+        limpa = f(df27)
+        self.assertEqual([str(n).strip() for n in limpa["Nome"]], ["8 - Despesas Operacionais", "8.3 - Pessoal", "8.3.1 - Salários", "11 - EBITDA"])
+        self.assertEqual(list(limpa.index), [0, 1, 2, 3])
+        gv = self.ns["get_valor_consolidado_multi"]
+        self.assertEqual(gv([limpa], "Salários", ["01/2027"]), -100.0, "so a linha 8.3.1; com o plano junto daria -200")
+        self.assertEqual(gv([df27], "Salários", ["01/2027"]), -200.0, "(e o que aconteceria sem o filtro)")
+        # 2026 so tem linhas numeradas: volta o MESMO objeto, sem copia
+        df26 = pd.DataFrame({"Nome": ["1 - Receita", "11 - EBITDA"], "01/2026": [1.0, 2.0]})
+        self.assertIs(f(df26), df26)
+        # o que nao e aba da DRE volta intacto: sem coluna de mes nao ha filtro (centro de custo
+        # "6039 - MARECHAL" tambem comeca com numero e hifen), e sem linha numerada tambem nao
+        outra = pd.DataFrame({"Centro de Custo": ["6039 - MARECHAL", "x"], "Nome Aba": ["LJ MARECHAL 6039", "y"]})
+        self.assertIs(f(outra), outra); self.assertTrue(f(pd.DataFrame()).empty)
+        sem_numero = pd.DataFrame({"Nome": ["Aluguel", "Energia"], "01/2027": [1.0, 2.0]})
+        self.assertIs(f(sem_numero), sem_numero)
+        self.assertTrue(self.ns["PADRAO_LINHA_DRE"].match("  6.24.1.1.1 - MKT-REG: 01. Mídia"))
+        self.assertFalse(self.ns["PADRAO_LINHA_DRE"].match("13º Salário"), "plano que comeca com digito nao e linha 13 da DRE")
+
+    def test_as_abas_dos_dois_anos_viram_uma_tabela_so(self):
+        juntar = self.ns["juntar_abas_dos_exercicios"]
+        a26 = pd.DataFrame({"Nome": ["1 - Receita", "  2.1 - Impostos", "  2.9 - Linha Extinta", "11 - EBITDA"],
+                            "01/2026": [100.0, -10.0, -1.0, 30.0], "12/2026": [200.0, -20.0, -2.0, 60.0],
+                            "Total": [300.0, -30.0, -3.0, 90.0], "Coluna1": [None] * 4})
+        a27 = pd.DataFrame({"Nome": ["1 - Receita", "11 - EBITDA", "  2.1 -  Impostos", "12 - Linha Nova"],
+                            "01/2027": [110.0, 33.0, -11.0, 5.0], "Total": [110.0, 33.0, -11.0, 5.0]})
+        j = juntar([a26, a27])
+        self.assertEqual(list(j.columns), ["Nome", "01/2026", "12/2026", "01/2027"], "so o nome e os meses, em ordem de calendario")
+        self.assertEqual([str(n).strip() for n in j["Nome"]],
+                         ["1 - Receita", "11 - EBITDA", "2.1 -  Impostos", "2.9 - Linha Extinta", "12 - Linha Nova"],
+                         "a ordem e a da planilha mais nova; a linha que so existe em 2026 entra depois da vizinha de cima")
+        gv = self.ns["get_valor_consolidado_multi"]
+        self.assertEqual(gv([j], "1 - Receita", ["01/2026", "12/2026", "01/2027"], exato_linha_sintetica=True), 410.0)
+        self.assertEqual(j.loc[2, ["12/2026", "01/2027"]].tolist(), [-20.0, -11.0],
+                         "espaco a mais no nome nao separa a linha em duas; vale a escrita da planilha mais nova")
+        self.assertEqual(gv([j], "12 - Linha Nova", ["01/2026", "12/2026"]), 0.0, "linha que 2026 nao tem vale zero em 2026")
+        self.assertEqual(gv([j], "2.9 - Linha Extinta", ["01/2027"]), 0.0)
+        self.assertTrue(pd.isna(j.loc[4, "01/2026"]), "celula vazia, nao zero inventado")
+        # um ano so (a aba nao existe no outro): volta como veio
+        self.assertIs(juntar([a26, pd.DataFrame()]), a26); self.assertTrue(juntar([]).empty)
+        # duas linhas com o MESMO nome casam pela ordem em que aparecem
+        d26 = pd.DataFrame({"Nome": ["9 - X", "9 - X"], "01/2026": [1.0, 2.0]})
+        d27 = pd.DataFrame({"Nome": ["9 - X", "9 - X"], "01/2027": [10.0, 20.0]})
+        self.assertEqual(juntar([d26, d27])[["01/2026", "01/2027"]].values.tolist(), [[1.0, 10.0], [2.0, 20.0]])
+
+    def test_datas_em_numero_de_serie_viram_data(self):
+        """A Competencia do DIARIO de 2027 chegou como 46388 (celula sem formato
+        de data). Convertido direto, vira 01/01/1970 e o lancamento some."""
+        f = self.ns["datas_de_serie_do_excel"]
+        so_serie = f(pd.Series([46388, 46419]))
+        self.assertTrue(pd.api.types.is_datetime64_any_dtype(so_serie))
+        self.assertEqual(list(so_serie.dt.strftime("%d/%m/%Y")), ["01/01/2027", "01/02/2027"])
+        ja_data = pd.Series(pd.to_datetime(["2026-04-01", "2026-05-01"]))
+        self.assertIs(f(ja_data), ja_data, "o que ja e data nao e tocado")
+        misto = f(pd.Series([datetime(2026, 12, 1), 46388, "46419"], dtype=object))
+        self.assertEqual(list(pd.to_datetime(misto).dt.strftime("%m/%Y")), ["12/2026", "01/2027", "02/2027"])
+        texto = pd.Series(["01/2026", "sem data"])
+        self.assertIs(f(texto), texto, "texto que nao e numero de serie fica como veio")
+        com_texto = f(pd.Series([46388, "sem data"], dtype=object))
+        self.assertEqual(com_texto.iloc[1], "sem data"); self.assertEqual(pd.Timestamp(com_texto.iloc[0]), pd.Timestamp("2027-01-01"))
+        # data em TEXTO misturada com numero de serie: e data brasileira (05/03 e 5 de marco)
+        br = f(pd.Series([46388, "05/03/2027"], dtype=object))
+        self.assertEqual(list(pd.to_datetime(br).dt.strftime("%d/%m/%Y")), ["01/01/2027", "05/03/2027"])
+
+    def test_cada_mes_fica_com_a_planilha_do_seu_ano(self):
+        """A extracao de 2027 pode trazer lancamento com competencia de dezembro
+        de 2026. Empilhado, ele entraria no dezembro de 2026 e o DIARIO deixaria
+        de bater com a DRE daquele ano."""
+        mask = self.ns["linhas_do_proprio_exercicio"]
+        meses = pd.Series(["12/2025", "11/2026", "12/2026", "12/2026", "01/2027", "sem mes"])
+        origem = pd.Series([2026, 2026, 2026, 2027, 2027, 2027])
+        self.assertEqual(list(mask(meses, origem)), [True, True, True, False, True, True],
+                         "so sai o 12/2026 que veio da planilha de 2027; 12/2025 (ano nao carregado) fica como estava")
+        tabela = pd.DataFrame({"Natureza Financeira": ["Aluguel", "Endomarketing", "Aluguel", "Endomarketing", "Incentivos"],
+                               "Linha DRE": ["8.4.1", "8.3.9", "8.4.1", "6.24.2.6", "8.3.3.7"],
+                               self.ns["COLUNA_DO_EXERCICIO"]: [2026, 2026, 2027, 2027, 2027]})
+        limpa = self.ns["sem_marca_de_exercicio"](tabela)
+        self.assertEqual(list(limpa.columns), ["Natureza Financeira", "Linha DRE"])
+        self.assertEqual(len(limpa), 4, "a relacao repetida nos dois anos entra uma vez; a que mudou fica nas duas formas")
+        sem_marca = tabela.drop(columns=[self.ns["COLUNA_DO_EXERCICIO"]])
+        self.assertIs(self.ns["sem_marca_de_exercicio"](sem_marca), sem_marca)
+
+    def test_o_fluxo_do_painel_nao_tem_mais_ano_escrito(self):
+        i = FONTE.index("# 5.1 FILTRO DE PERÍODO / MESES"); j = FONTE.index("# 6. FUNÇÕES DE SUPORTE", i)
+        bloco = FONTE[i:j]
+        self.assertNotIn('"01/2026"', bloco); self.assertNotIn("ANO COMPLETO (2026)", bloco)
+        self.assertIn('seletor_de_exercicio(\n    st.sidebar, "exercicio_sel",', bloco)
+        self.assertIn("meses_cols = colunas_do_exercicio(exercicio_ativo)", bloco)
+        self.assertIn("rotulos_meses = rotulos_dos_meses(meses_cols, com_ano=exercicio_duplo)", bloco)
+        self.assertIn("for m_nome, m_col in zip(rotulos_meses, meses_cols)", bloco)
+        self.assertIn("cols_kpi = colunas_acumuladas_ate(list(m_map.values()), m_map[mes_ref])", bloco,
+                      "o acumulado e do ANO do mes escolhido")
+        self.assertIn("indice_do_mes_de_referencia(list(m_map.values()), _hoje_periodo)", bloco,
+                      "o mes de abertura respeita o exercicio (nao e mais o mes de hoje sozinho)")
+        self.assertNotIn("datetime.now(FUSO_BR).month - 1", FONTE)
+        # a escolha do modo sobrevive a troca de exercicio: o VALOR da opcao e fixo, so o rotulo muda
+        self.assertIn('MODO_PERIODO_COMPLETO = "Período Completo"', bloco)
+        self.assertIn("format_func=lambda modo: rotulo_periodo_completo if modo == MODO_PERIODO_COMPLETO else modo,", bloco)
+        self.assertIn("<span>Exercício: <b>{rotulo_exercicio}</b></span>", FONTE, "a faixa do topo diz qual exercicio esta na tela")
+        # o exercicio e resolvido no topo (e ele que decide quais planilhas abrir) e a troca nao usa st.rerun()
+        self.assertIn("exercicio_ativo = exercicio_em_uso()", FONTE)
+        self.assertIn("abas_disponiveis, path_orc, path_real = obter_caminhos_excel(exercicio_ativo)", FONTE)
+        k = FONTE.index("def seletor_de_exercicio("); corpo = FONTE[k:FONTE.index("\ndef ", k + 10)]
+        self.assertIn("on_change=_guardar_exercicio", corpo)
+        self.assertEqual(corpo.count("st.rerun()"), 1, "so na explicacao de por que NAO usar")
+        self.assertFalse(re.search(r"^\s*st\.rerun\(\)\s*$", corpo, re.M), "nenhuma chamada: o rerun apagaria os outros filtros")
+        self.assertIn('CHAVE_DO_EXERCICIO = "exercicio_ativo"', FONTE)
+        # as visoes anuais leem o ano de referencia, nao os 24 meses
+        self.assertIn("_colunas_ano_vg = list(colunas_ano_ref)", FONTE)
+        self.assertIn("colunas_ano_fc = list(colunas_ano_ref)", FONTE)
+        self.assertIn("meses_todos = list(m_map_ano_ref.keys())", FONTE)
+        self.assertIn("_cols_int = meses_decorridos_do_ano(meses_cols, ano_referencia, _hoje_int)", FONTE)
+        self.assertIn("_ano_rasc = ano_referencia", FONTE)
+        self.assertIn("_hoje_esc = data_de_referencia_no_ano(ano_referencia, datetime.now(FUSO_BR).date())", FONTE)
+
+    def test_os_leitores_abrem_um_ano_ou_os_dois(self):
+        """De ponta a ponta, com quatro planilhas pequenas no lugar das do
+        Drive: cada ano sozinho e os dois juntos, DRE, DIARIO, DRE_MENSAL e
+        tabelas."""
+        import os as _os
+        import tempfile
+        ns = carregar(["obter_caminhos_excel", "carregar_dados_abas", "carregar_dados_por_loja", "carregar_diario",
+                       "carregar_dre_mensal", "carregar_tabela_contas", "carregar_tabela_lojas", "_ler_aba_ou_vazio",
+                       "ler_aba_excel", "get_valor_consolidado_multi", "caminho_composto", "dados_com_historico",
+                       "realizado_com_historico"])
+        linhas = ["1 - Receita Operacional Bruta", "8 - Despesas Operacionais", "  8.3 - Pessoal", "11 - EBITDA"]
+        real26 = pd.DataFrame({"Nome": linhas, "11/2026": [100.0, -30.0, -30.0, 70.0], "12/2026": [120.0, -40.0, -40.0, 80.0]})
+        orc26 = pd.DataFrame({"Nome": linhas, "11/2026": [110.0, -35.0, -35.0, 75.0], "12/2026": [130.0, -35.0, -35.0, 95.0]})
+        # 2027 com a estrutura nova: plano de contas embaixo da linha, linha em branco e rodape
+        nomes27 = linhas[:3] + ["    Salários e Ordenados", None, linhas[3], "% EBITDA"]
+        real27 = pd.DataFrame({"Nome": nomes27, "01/2027": [90.0, -20.0, -20.0, -20.0, None, 70.0, 0.77]})
+        orc27 = pd.DataFrame({"Nome": nomes27, "01/2027": [95.0, -25.0, -25.0, -25.0, None, 70.0, 0.73]})
+        colunas_diario = ["Valor Bruto", "Competência", "Plano de Contas", "Centro de Custos", "Linha DRE", "Histórico", "Nome Aba"]
+        diario26 = pd.DataFrame([[-30.0, datetime(2026, 11, 1), "Salários", "6039", "8.3 - Pessoal", "FOLHA 11", "LJ X"],
+                                 [-40.0, datetime(2026, 12, 1), "Salários", "6039", "8.3 - Pessoal", "FOLHA 12", "LJ X"],
+                                 [-9.0, datetime(2025, 12, 1), "PIS", "6039", "2.1.2 - PIS", "PIS 12/2025", "LJ X"]], columns=colunas_diario)
+        # na planilha de 2027 as datas vem como NUMERO DE SERIE, e ha um lancamento com competencia de 12/2026
+        diario27 = pd.DataFrame([[-20.0, 46388, "Salários", "6039", "8.3 - Pessoal", "FOLHA 01", "LJ X"],
+                                 [-7.0, 46357, "PIS", "6039", "2.1.2 - PIS", "PIS 12/2026 PAGO EM JANEIRO", "LJ X"]], columns=colunas_diario)
+        mensal26 = pd.DataFrame({"ARQUIVO": ["11/2026", "12/2026"], "NATUREZA": ["1 - Receita Operacional Bruta"] * 2,
+                                 "LOJA": ["x"] * 2, "VALOR": [100.0, 120.0], "Nome Aba": ["LJ X"] * 2})
+        mensal27 = pd.DataFrame({"ARQUIVO": ["01/2027"], "NATUREZA": ["1 - Receita Operacional Bruta"], "LOJA": ["x"],
+                                 "VALOR": [90.0], "Nome Aba": ["LJ X"]})
+        contas26 = pd.DataFrame({"Natureza Financeira": ["Salários", "Endomarketing"], "Linha DRE": ["8.3 - Pessoal", "8.3.9 - Endo"]})
+        contas27 = pd.DataFrame({"Natureza Financeira": ["Salários", "Endomarketing", "Incentivos"],
+                                 "Linha DRE": ["8.3 - Pessoal", "6.24.2.6 - Endo", "8.3.3.7 - Premios"]})
+        lojas = pd.DataFrame({"Centro de Custo": ["6039"], "Nome Aba": ["LJ X"]})
+        with tempfile.TemporaryDirectory() as pasta:
+            caminhos = {}
+            for ano, orc, real, diario, mensal, contas in ((2026, orc26, real26, diario26, mensal26, contas26),
+                                                         (2027, orc27, real27, diario27, mensal27, contas27)):
+                p_orc, p_real = _os.path.join(pasta, f"orc{ano}.xlsx"), _os.path.join(pasta, f"real{ano}.xlsx")
+                with pd.ExcelWriter(p_orc) as w:
+                    orc.to_excel(w, sheet_name="DRE CONSOLIDADO", index=False)
+                    if ano == 2026:
+                        pd.DataFrame({"a": [1]}).to_excel(w, sheet_name="Sint Ebt loja", index=False)
+                with pd.ExcelWriter(p_real) as w:
+                    real.to_excel(w, sheet_name="DRE CONSOLIDADO", index=False)
+                    if ano == 2027:
+                        real.to_excel(w, sheet_name="LJ NOVA 2027", index=False)      # loja que so existe em 2027
+                    diario.to_excel(w, sheet_name="DIÁRIO", index=False)
+                    mensal.to_excel(w, sheet_name="DRE_MENSAL", index=False)
+                    contas.to_excel(w, sheet_name="Tabela_Contas", index=False)
+                    lojas.to_excel(w, sheet_name="Tabela_Lojas", index=False)
+                caminhos[ano] = (p_orc, p_real)
+            # o cadastro de prova aponta para os arquivos locais (sem rede: o "link" e o proprio caminho)
+            ns["EXERCICIOS"] = {ano: {"orcado": c[0], "realizado": c[1], "pasta_local": pasta,
+                                      "arquivo_orcado": "x", "arquivo_realizado": "y"} for ano, c in caminhos.items()}
+            ns["url_da_planilha"] = lambda caminho: caminho
+            gv = ns["get_valor_consolidado_multi"]
+
+            # ---- cada ano sozinho: o caminho e o de sempre ----
+            abas26, po26, pr26 = ns["obter_caminhos_excel"]((2026,))
+            self.assertEqual((po26, pr26), caminhos[2026]); self.assertEqual(abas26, ["DRE CONSOLIDADO"], "abas auxiliares nao sao unidade")
+            abas27, po27, pr27 = ns["obter_caminhos_excel"](2027)
+            self.assertEqual(abas27, ["DRE CONSOLIDADO", "LJ NOVA 2027"])
+            o27, r27 = ns["carregar_dados_abas"](po27, pr27, ["DRE CONSOLIDADO"])
+            self.assertEqual([str(n).strip() for n in r27[0]["Nome"]], [l.strip() for l in linhas], "so as linhas da DRE")
+            self.assertEqual(gv(r27, "8.3 - Pessoal", ["01/2027"], exato_linha_sintetica=True), -20.0)
+            self.assertEqual(gv(r27, "Salários", ["01/2027"]), 0.0, "o plano de contas nao e linha do painel")
+            self.assertEqual(gv(r27, "1 - Receita Operacional Bruta", ["12/2026"]), 0.0, "2027 sozinho nao enxerga 2026")
+            d27 = ns["carregar_diario"](pr27)
+            self.assertEqual(sorted(d27["Mês"].astype(str)), ["01/2027", "12/2026"], "sozinha, a planilha fica como e")
+            self.assertTrue(pd.api.types.is_datetime64_any_dtype(d27["Competência"]), "numero de serie virou data na fonte")
+            self.assertEqual(len(ns["carregar_diario"](pr26)), 3)
+
+            # ---- os dois juntos ----
+            abas, po, pr = ns["obter_caminhos_excel"]((2027, 2026))
+            self.assertEqual(pr, f"2026::{caminhos[2026][1]} || 2027::{caminhos[2027][1]}")
+            self.assertEqual(abas, ["DRE CONSOLIDADO", "LJ NOVA 2027"], "a uniao das abas, na ordem da planilha mais nova")
+            oj, rj = ns["carregar_dados_abas"](po, pr, ["DRE CONSOLIDADO", "LJ NOVA 2027", "NAO EXISTE"])
+            self.assertEqual(list(rj[0].columns), ["Nome", "11/2026", "12/2026", "01/2027"])
+            self.assertEqual(gv([rj[0]], "1 - Receita Operacional Bruta", ["11/2026", "12/2026", "01/2027"], exato_linha_sintetica=True), 310.0)
+            self.assertEqual(gv([oj[0]], "11 - EBITDA", ["12/2026", "01/2027"], exato_linha_sintetica=True), 165.0)
+            for col, certo in (("11/2026", gv([real26], "8.3 - Pessoal", ["11/2026"])), ("01/2027", -20.0)):
+                self.assertEqual(gv([rj[0]], "8.3 - Pessoal", [col], exato_linha_sintetica=True), certo, "juntos = cada ano sozinho")
+            self.assertEqual(list(rj[1].columns)[:2], ["Nome", "01/2027"], "aba que so existe num ano vem so com os meses dele")
+            self.assertTrue(rj[2].empty)
+            por_loja = ns["carregar_dados_por_loja"](po, pr, ["DRE CONSOLIDADO", "NAO EXISTE"])
+            self.assertEqual(list(por_loja), ["DRE CONSOLIDADO"])
+            dj = ns["carregar_diario"](pr)
+            self.assertEqual(sorted(dj["Mês"].astype(str)), ["01/2027", "11/2026", "12/2025", "12/2026"],
+                             "o 12/2026 que veio na planilha de 2027 nao entra: cada mes e da planilha do seu ano")
+            self.assertAlmostEqual(float(dj.loc[dj["Mês"].astype(str) == "12/2026", "Valor Bruto"].sum()), -40.0)
+            self.assertNotIn("_exercicio", dj.columns)
+            mj = ns["carregar_dre_mensal"](pr)
+            self.assertEqual(sorted(mj["Mês"].astype(str)), ["01/2027", "11/2026", "12/2026"]); self.assertAlmostEqual(float(mj["Valor"].sum()), 310.0)
+            cj = ns["carregar_tabela_contas"](pr)
+            self.assertEqual(list(cj.columns), ["Natureza Financeira", "Linha DRE"]); self.assertEqual(len(cj), 4)
+            self.assertEqual(len(ns["carregar_tabela_lojas"](pr)), 1)
+            self.assertEqual(ns["ler_aba_excel"](pr, ("DIÁRIO",))["_exercicio"].tolist(), [2026, 2026, 2026, 2027, 2027])
+            self.assertIsNone(ns["ler_aba_excel"](pr, ("Nao Tem",)))
+
+            # ---- historico: 2027 sozinho enxerga 2026 SO onde compara com o passado ----
+            oh, rh, cols_h = ns["dados_com_historico"]((2027,), ["DRE CONSOLIDADO"], o27, r27)
+            self.assertEqual(len(cols_h), 24); self.assertIn("12/2026", rh[0].columns)
+            self.assertEqual(gv(rh, "8.3 - Pessoal", ["01/2027"], exato_linha_sintetica=True), -20.0, "os meses do exercicio sao os mesmos")
+            mesmos = ns["dados_com_historico"]((2026,), ["DRE CONSOLIDADO"], ["o"], ["r"])
+            self.assertEqual(mesmos[:2], (["o"], ["r"]), "sem ano anterior cadastrado, devolve os proprios dados")
+            self.assertEqual(ns["realizado_com_historico"]((2027,), pr27), pr); self.assertEqual(ns["realizado_com_historico"]((2026,), pr26), pr26)
+            # o ano anterior sumiu do ar: o painel segue, so sem o historico
+            ns["EXERCICIOS"][2026]["realizado"] = _os.path.join(pasta, "nao_existe.xlsx")
+            ns["EXERCICIOS"][2026]["orcado"] = _os.path.join(pasta, "nao_existe.xlsx")
+            self.assertEqual(ns["realizado_com_historico"]((2027,), pr27), pr27)
+            self.assertIs(ns["dados_com_historico"]((2027,), ["DRE CONSOLIDADO"], o27, r27)[1], r27)
+            with self.assertRaises(Exception):
+                ns["obter_caminhos_excel"]((2026,))
+        with self.assertRaises(ValueError):
+            ns["obter_caminhos_excel"](2031)
+
+    def test_o_exercicio_de_dois_anos_costura_as_listas_prontas(self):
+        """DIARIO e DRE_MENSAL: a planilha de cada ano e lida (e fica no cache)
+        UMA vez, sozinha, e o exercicio de dois anos so costura as tabelas
+        prontas. Reler as duas planilhas a cada troca de exercicio repetia a
+        leitura mais pesada do painel -- o DIARIO de 2026, uns 200 MB de pico."""
+        ns = carregar(["carregar_diario", "carregar_dre_mensal", "listas_dos_exercicios_juntas", "caminho_composto"])
+        colunas = ["Valor Bruto", "Competência", "Plano de Contas", "Centro de Custos", "Linha DRE", "Histórico", "Nome Aba"]
+        d26 = pd.DataFrame([[-30.0, datetime(2026, 11, 1), "Salários", "6039", "8.3 - Pessoal", "FOLHA 11", "LJ X"],
+                            [-9.0, datetime(2025, 12, 1), "PIS", "6039", "2.1.2 - PIS", "PIS 12/2025", "LJ X"]], columns=colunas)
+        # 2027: datas em numero de serie, plano e loja que 2026 nao tem, e um lancamento de 12/2026
+        d27 = pd.DataFrame([[-20.0, 46388, "Aluguel", "6052", "8.4 - Ocupação", "ALUGUEL 01", "LJ Y"],
+                            [-7.0, 46357, "PIS", "6039", "2.1.2 - PIS", "PIS 12/2026 PAGO EM JANEIRO", "LJ X"]], columns=colunas)
+        m26 = pd.DataFrame({"ARQUIVO": ["12/2026"], "NATUREZA": ["1 - Receita"], "VALOR": [120.0], "Nome Aba": ["LJ X"]})
+        m27 = pd.DataFrame({"ARQUIVO": ["01/2027", "12/2026"], "NATUREZA": ["1 - Receita", "1 - Receita"],
+                            "VALOR": [90.0, 5.0], "Nome Aba": ["LJ Y", "LJ X"]})
+        abas = {("r26", "DIÁRIO"): d26, ("r27", "DIÁRIO"): d27, ("r26", "DRE_MENSAL"): m26, ("r27", "DRE_MENSAL"): m27}
+        lidos = []
+
+        def leitor(caminho, nomes):
+            lidos.append(f"{caminho}|{nomes[0]}")
+            tabela = abas.get((caminho, nomes[0]))
+            return None if tabela is None else tabela.copy()
+
+        ns["ler_aba_excel"] = leitor
+        juntos = ns["caminho_composto"]({2026: "r26", 2027: "r27"})
+        self.assertEqual(juntos, "2026::r26 || 2027::r27")
+
+        dj = ns["carregar_diario"](juntos)
+        self.assertEqual(lidos, ["r26|DIÁRIO", "r27|DIÁRIO"], "cada planilha e lida sozinha; o caminho dos dois anos nao e lido")
+        self.assertEqual(list(dj["Mês"].astype(str)), ["11/2026", "12/2025", "01/2027"],
+                         "na ordem dos anos; o 12/2026 que veio na planilha de 2027 nao entra; o 12/2025 fica")
+        self.assertAlmostEqual(float(dj["Valor Bruto"].sum()), -59.0)
+        self.assertEqual(list(dj.index), [0, 1, 2])
+        sozinho = ns["carregar_diario"]("r26")
+        self.assertEqual(list(dj.columns), list(sozinho.columns), "as mesmas colunas da planilha sozinha")
+        for coluna in ("Plano de Contas", "Centro de Custos", "Linha DRE", "Histórico", "Cliente / Fornecedor", "Nome Aba", "Mês"):
+            self.assertIsInstance(dj[coluna].dtype, pd.CategoricalDtype, f"{coluna} tem de voltar a ser categoria")
+            self.assertEqual(sorted(dj[coluna].cat.categories), sorted(set(dj[coluna].astype(str))), "so as categorias em uso")
+        self.assertNotIsInstance(dj["Número"].dtype, pd.CategoricalDtype)
+        self.assertTrue(pd.api.types.is_datetime64_any_dtype(dj["Competência"]), "data de um ano e numero de serie do outro: tudo data")
+        self.assertEqual(dj["Competência"].dt.strftime("%d/%m/%Y").tolist(), ["01/11/2026", "01/12/2025", "01/01/2027"])
+        self.assertEqual(len(ns["carregar_diario"]("r27")), 2, "sozinha, a planilha de 2027 fica como e")
+
+        del lidos[:]
+        mj = ns["carregar_dre_mensal"](juntos)
+        self.assertEqual(lidos, ["r26|DRE_MENSAL", "r27|DRE_MENSAL"])
+        self.assertEqual(list(mj["Mês"].astype(str)), ["12/2026", "01/2027"]); self.assertAlmostEqual(float(mj["Valor"].sum()), 210.0)
+        self.assertEqual(list(mj.columns), ["Mês", "Linha", "Aba", "Valor"])
+        for coluna in ("Mês", "Linha", "Aba"):
+            self.assertIsInstance(mj[coluna].dtype, pd.CategoricalDtype)
+
+        # um ano sem a aba (ou sem linha nenhuma): vale o outro; nenhum: a tabela vazia de sempre
+        del abas[("r27", "DIÁRIO")]
+        self.assertEqual(list(ns["carregar_diario"](juntos)["Mês"].astype(str)), ["11/2026", "12/2025"])
+        del abas[("r26", "DIÁRIO")]
+        vazio = ns["carregar_diario"](juntos)
+        self.assertTrue(vazio.empty); self.assertEqual(list(vazio.columns), list(sozinho.columns))
+        costurar = ns["listas_dos_exercicios_juntas"]
+        self.assertEqual(list(costurar([(2026, None), (2027, mj.iloc[0:0])], ["Mês", "Valor"]).columns), ["Mês", "Valor"])
+        # a costura esta nos dois leitores, ANTES de qualquer leitura de planilha
+        for leitor_de_lista in ("carregar_diario", "carregar_dre_mensal"):
+            k = FONTE.index(f"def {leitor_de_lista}(path_r):"); corpo = FONTE[k:FONTE.index("\ndef ", k + 10)]
+            self.assertIn(f"{leitor_de_lista}(caminho_do_ano)) for ano, caminho_do_ano in partes]", corpo)
+            self.assertLess(corpo.index("if len(partes) > 1:"), corpo.index("ler_aba_excel("))
+            self.assertNotIn("COLUNA_DO_EXERCICIO", corpo, "a marca de ano nao passa mais por aqui: quem corta e a costura")
+
+
+class TesteViradaDoAno(unittest.TestCase):
+    """30/12/2026: o que so aparece em janeiro. O periodo que e so o mes em
+    aberto, o mes sem receita lancada, o briefing que precisa do ano que fechou
+    e o alerta que tratava EBITDA acima do orcado como estouro."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        import math as _math
+        import os as _os
+        import sys as _sys
+        cls.ns = carregar(["montar_fatos_executivos", "montar_narrativa_executiva", "narrativa_em_texto",
+                           "fatos_do_ritmo", "probabilidade_de_bater_meta", "_eh_linha_de_resultado"],
+                          extras={"math": _math})
+        pasta = _os.path.dirname(_os.path.abspath(CAMINHO_APP))
+        if pasta not in _sys.path:
+            _sys.path.insert(0, pasta)
+        cls.modulos = {}
+        for nome in ("briefing", "alertas"):
+            caminho = _os.path.join(pasta, f"{nome}.py")
+            if not _os.path.exists(caminho):
+                cls.modulos[nome] = None
+                continue
+            spec = importlib.util.spec_from_file_location(f"{nome}_virada", caminho)
+            cls.modulos[nome] = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(cls.modulos[nome])
+
+    def _valor(self, tabela):
+        def valor(lado, linha, cols, exato=False):
+            return sum(tabela.get((lado, linha, c), 0.0) for c in cols)
+        return valor
+
+    def test_periodo_que_e_so_o_mes_em_aberto_nao_inventa_desvio(self):
+        """Janeiro, dia 4: dois dias lancados contra o orcado do mes inteiro. A
+        narrativa dizia 'receita 100% abaixo' e 'folga real de R$ 1,3M em
+        Pessoal' -- a folha nem tinha sido lancada."""
+        linhas = ["3 - Receita Operacional Liquida", "11 - EBITDA", "8.3 - Pessoal", "6.24 - Esforços de Marketing"]
+        t = {("real", linhas[0], "01/2027"): 500.0, ("orc", linhas[0], "01/2027"): 7900.0,
+             ("real", linhas[1], "01/2027"): -44.0, ("orc", linhas[1], "01/2027"): 1300.0,
+             ("real", linhas[2], "01/2027"): 4.0, ("orc", linhas[2], "01/2027"): 1300.0,
+             ("real", linhas[3], "01/2027"): 900.0, ("orc", linhas[3], "01/2027"): 100.0}
+        ritmo = {"col": "01/2027", "mes": "JANEIRO", "dia": 2, "dias": 31, "pct": 98.0, "data_dados": "02/01",
+                 "rec_real": 500.0, "chance": None}
+        f = self.ns["montar_fatos_executivos"](self._valor(t), linhas, ["01/2027"], "01/2027", "JANEIRO", ritmo=ritmo)
+        self.assertEqual(f["so_mes_aberto"]["dia"], 2); self.assertEqual(f["so_mes_aberto"]["rec_orc"], 7900.0)
+        self.assertIsNone(f["mes_corrente"])
+        self.assertEqual((f["estouros"], f["folgas"], f["artefatos"], f["concentracao"]), ([], [], [], None),
+                         "sem mes fechado nao ha estouro nem folga para apontar")
+        self.assertEqual(f["rec_real"], 500.0, "os cartoes continuam com o que entrou")
+        itens = self.ns["montar_narrativa_executiva"](f)
+        self.assertEqual([i["rotulo"] for i in itens], ["Receita", "Ritmo"])
+        texto = self.ns["narrativa_em_texto"](itens) if "narrativa_em_texto" in self.ns else " ".join(i["texto"] for i in itens)
+        self.assertIn("Janeiro é o único mês do período e está em aberto, com 2 dias lançados", itens[0]["texto"])
+        self.assertIn("orçados para o mês inteiro", itens[0]["texto"]); self.assertEqual(itens[0]["tom"], "neutro")
+        self.assertNotIn("abaixo do orçado", texto); self.assertNotIn("Folga", texto); self.assertNotIn("EBITDA soma", texto)
+        # com um mes fechado no periodo, volta a leitura de sempre (o mes aberto so explica o gap)
+        t.update({("real", linhas[0], "12/2026"): 8000.0, ("orc", linhas[0], "12/2026"): 8000.0})
+        g = self.ns["montar_fatos_executivos"](self._valor(t), linhas, ["12/2026", "01/2027"], "01/2027", "JANEIRO")
+        self.assertIsNone(g["so_mes_aberto"]); self.assertEqual(g["mes_corrente"]["col"], "01/2027")
+        # periodo todo fechado (o ano anterior): nada muda
+        h = self.ns["montar_fatos_executivos"](self._valor(t), linhas, ["12/2026"], "01/2027", "JANEIRO")
+        self.assertIsNone(h["so_mes_aberto"]); self.assertIsNone(h["mes_corrente"])
+
+    def test_mes_sem_receita_lancada_nao_e_ritmo_zero(self):
+        """Nos primeiros dias de janeiro a DRE do mes ainda nao chegou: '0% do
+        esperado' leria como venda zero, e o que falta e o dado."""
+        narr = self.ns["montar_narrativa_executiva"]
+        sem = narr({"ritmo": {"col": "01/2027", "mes": "JANEIRO", "dia": 2, "dias": 31, "pct": 0.0, "rec_real": 0.0,
+                              "data_dados": "02/01", "chance": None}})
+        self.assertEqual(sem[0]["tom"], "neutro"); self.assertIn("ainda não tem receita lançada", sem[0]["texto"])
+        self.assertNotIn("0%", sem[0]["texto"])
+        com = narr({"ritmo": {"col": "01/2027", "mes": "JANEIRO", "dia": 5, "dias": 31, "pct": 72.0, "rec_real": 900.0,
+                              "data_dados": "05/01", "chance": 0.4}})
+        self.assertIn("Janeiro corre a <b>72%</b> do esperado", com[0]["texto"]); self.assertEqual(com[0]["tom"], "negativo")
+        b = self.modulos["briefing"]
+        if b is None:
+            self.skipTest("briefing.py nao esta na pasta do app")
+        fatos = {"ritmo": {"mes": "JANEIRO", "pct": 0.0, "rec_real": 0.0, "dia": 2, "dias": 31, "data_dados": "02/01",
+                           "rec_orc_prop": 500.0, "chance": None}}
+        self.assertNotIn("ritmo", b.assunto_do_briefing(fatos, date(2027, 1, 4)), "mes sem receita fica fora do assunto")
+        html, texto = b.montar_email([], fatos, date(2027, 1, 4))
+        self.assertIn("ainda sem receita lançada", html); self.assertNotIn("A barra cheia é a meta", html)
+        fatos["ritmo"].update(pct=95.0, rec_real=475.0)
+        self.assertIn("Janeiro a 95% do ritmo", b.assunto_do_briefing(fatos, date(2027, 1, 4)))
+        self.assertIn("A barra cheia é a meta", b.montar_email([], fatos, date(2027, 1, 4))[0])
+
+    def test_o_historico_do_ano_anterior_alimenta_a_chance(self):
+        """Em janeiro o ano novo nao tem passado: a chance de bater a meta
+        ficava muda ate abril. Com o ano anterior ao lado, ela existe no dia 3."""
+        cols26, cols27 = [f"{m:02d}/2026" for m in range(1, 13)], [f"{m:02d}/2027" for m in range(1, 13)]
+        receita, ebitda = "3 - Receita Operacional Liquida", "11 - EBITDA"
+        real = pd.DataFrame({"Nome": [receita, ebitda], **{c: [95.0 + i, 20.0] for i, c in enumerate(cols26)}, "01/2027": [12.0, 2.0]})
+        orc = pd.DataFrame({"Nome": [receita, ebitda], **{c: [100.0, 25.0] for c in cols26 + cols27}})
+        so27_r, so27_o = real[["Nome", "01/2027"]], orc[["Nome"] + cols27]
+        f = self.ns["fatos_do_ritmo"]
+        m_map = {"JANEIRO": "01/2027"}
+        puro = f([so27_r], [so27_o], ["01/2027"], cols27, m_map, date(2027, 1, 4))
+        com = f([real], [orc], ["01/2027"], cols26 + cols27, m_map, date(2027, 1, 4))
+        self.assertEqual((puro["n_hist"], puro["chance"]), (0, None))
+        self.assertEqual(com["n_hist"], 12); self.assertIsNotNone(com["chance"])
+        for chave in ("rec_real", "rec_orc_cheio", "pct", "dia", "dias", "mes"):
+            self.assertEqual(puro[chave], com[chave], f"{chave}: os numeros do mes sao os mesmos, com ou sem historico")
+        i = FONTE.index("_fatos_ritmo = fatos_do_ritmo(")
+        self.assertIn("fatos_do_ritmo(list_df_real_hist, list_df_orc_hist, cols_kpi, meses_cols_hist, m_map, _hoje_ritmo)", FONTE[i:i + 200])
+        self.assertIn("_cols_ano_ant_vg = [c for c in _cols_ano_ant_vg if c in _df_ref_hist.columns] or None", FONTE)
+        self.assertIn("if len(serie_com_dado) < 4 or serie_com_dado[-1][1] not in colunas_validas:", FONTE,
+                      "anomalia: o mes avaliado e do exercicio; o historico e so a base")
+
+    def test_forecast_do_ano_espera_o_primeiro_mes_fechado(self):
+        """Sem mes fechado nao ha base: o 'forecast do ano' saia igual ao mes
+        em aberto esticado, comparado com o orcado de doze meses."""
+        i = FONTE.index("# 4. FORECAST ROLLING"); j = FONTE.index("# ABA 4: PREVISÕES & TRENDS")
+        secao = FONTE[i:j]
+        self.assertIn("if meses_fechados_fc == 0:", secao); self.assertNotIn('if meses_fechados_fc == 0 and not fc["aberto"]:', secao)
+        self.assertIn("Ainda não há mês fechado em {ano_referencia} para servir de base.", secao)
+        self.assertIn('_margem_ano_val = _fc_vg["margem"]["forecast"] if _fc_vg["fechados"] else None', FONTE)
+
+    def test_o_briefing_escolhe_o_ano_e_atravessa_janeiro(self):
+        b = self.modulos["briefing"]
+        if b is None:
+            self.skipTest("briefing.py nao esta na pasta do app")
+        p = b.periodo_do_briefing
+        anos = {2026: {}, 2027: {}}
+        self.assertEqual(p(anos, date(2026, 12, 30)), {"ano": 2026, "fechamento": False, "carregar": (2026,), "aviso": ""},
+                         "em 2026 nada muda: um ano, as duas planilhas de sempre")
+        jan = p(anos, date(2027, 1, 4))
+        self.assertEqual((jan["ano"], jan["fechamento"], jan["carregar"]), (2026, True, (2026, 2027)),
+                         "janeiro: o ano que fechou, com a planilha de 2027 ao lado para o ritmo do mes")
+        fev = p(anos, date(2027, 2, 3))
+        self.assertEqual((fev["ano"], fev["fechamento"], fev["carregar"]), (2027, False, (2026, 2027)), "2026 entra como historico")
+        # ano sem planilha cadastrada: continua chegando, mostrando o ultimo que tem, e avisa
+        sem = p(anos, date(2028, 3, 2))
+        self.assertEqual((sem["ano"], sem["fechamento"], sem["carregar"]), (2027, True, (2026, 2027)))
+        self.assertIn("As planilhas de 2028 ainda não estão cadastradas", sem["aviso"])
+        self.assertEqual(p(anos, date(2028, 1, 5))["ano"], 2027, "janeiro de 2028: fechamento de 2027, como sempre")
+        with self.assertRaises(SystemExit):
+            p({2027: {}}, date(2026, 5, 1))
+        with open(b.__file__, encoding="utf-8") as arquivo:
+            self.assertNotIn("URL_ORCADO_PADRAO", arquivo.read(), "os links saem do cadastro do app")
+
+    def test_o_briefing_de_janeiro_e_o_de_fevereiro_de_ponta_a_ponta(self):
+        import os as _os
+        import tempfile
+        b = self.modulos["briefing"]
+        if b is None:
+            self.skipTest("briefing.py nao esta na pasta do app")
+        ns = b.carregar_funcoes_do_app(CAMINHO_APP)
+        linhas = ["1 - Receita Operacional Bruta", "3 - Receita Operacional Liquida", "11 - EBITDA",
+                  "6 - Despesas Variáveis", "6.24 - Esforços de Marketing", "8 - Despesas Operacionais", "8.3 - Pessoal"]
+        c26, c27 = [f"{m:02d}/2026" for m in range(1, 13)], [f"{m:02d}/2027" for m in range(1, 13)]
+        real26 = pd.DataFrame({"Nome": linhas, **{c: [125.0, 100.0, 20.0, 10.0, 10.0, 30.0, 30.0] for c in c26}})
+        orc26 = pd.DataFrame({"Nome": linhas, **{c: [137.5, 110.0, 25.0, 8.0, 8.0, 30.0, 30.0] for c in c26}})
+        # 2027: janeiro fechado 10% acima de janeiro/26 e fevereiro com dois dias de venda
+        real27 = pd.DataFrame({"Nome": linhas, "01/2027": [137.5, 110.0, 22.0, 11.0, 11.0, 33.0, 33.0], "02/2027": [10.0, 8.0, 0.0, 0.0, 0.0, 0.0, 0.0]})
+        orc27 = pd.DataFrame({"Nome": linhas, **{c: [150.0, 120.0, 26.0, 9.0, 9.0, 31.0, 31.0] for c in c27}})
+        with tempfile.TemporaryDirectory() as pasta:
+            arquivos = {}
+            for nome, df in (("real26", real26), ("orc26", orc26), ("real27", real27), ("orc27", orc27)):
+                arquivos[nome] = _os.path.join(pasta, nome + ".xlsx")
+                df.to_excel(arquivos[nome], sheet_name="DRE CONSOLIDADO", index=False)
+            url_orc = ns["caminho_composto"]({2026: arquivos["orc26"], 2027: arquivos["orc27"]})
+            url_real = ns["caminho_composto"]({2026: arquivos["real26"], 2027: arquivos["real27"]})
+            # ---- 5 de janeiro: 2027 so tem o mes em aberto, e sem receita (a planilha de janeiro "ainda nao chegou") ----
+            real27_vazio = real27.copy(); real27_vazio["01/2027"] = 0.0; real27_vazio["02/2027"] = 0.0
+            vazio = _os.path.join(pasta, "real27_vazio.xlsx")
+            real27_vazio.to_excel(vazio, sheet_name="DRE CONSOLIDADO", index=False)
+            fatos, itens, ctx = b.montar_briefing(ns, hoje=date(2027, 1, 5), aba="DRE CONSOLIDADO", url_orc=url_orc,
+                                                  url_real=ns["caminho_composto"]({2026: arquivos["real26"], 2027: vazio}))
+            self.assertEqual(ctx["rotulo"], "Fechamento de 2026 · Janeiro a Dezembro")
+            self.assertEqual((ctx["ano"], ctx["fechamento"], ctx["cols_kpi"], ctx["cols_fechados"]), (2026, True, c26, c26))
+            self.assertEqual(fatos["rec_real"], 1200.0, "os doze meses de 2026"); self.assertEqual(fatos["sufixo_acumulado"], "2026")
+            self.assertEqual((fatos["ritmo"]["col"], fatos["ritmo"]["mes"], fatos["ritmo"]["dia"]), ("01/2027", "JANEIRO", 3),
+                             "o ritmo e o de janeiro, lido da planilha de 2027")
+            rotulos = [i["rotulo"] for i in itens]
+            self.assertEqual(rotulos[:3], ["Receita", "EBITDA", "Ritmo"]); self.assertIn("Período", rotulos)
+            self.assertIn("2027 ainda não tem mês fechado", next(i["texto"] for i in itens if i["rotulo"] == "Período"))
+            self.assertIn("ainda não tem receita lançada", itens[2]["texto"])
+            self.assertEqual(sorted(ctx["resultado_por_mes"]), sorted(c26), "o placar da chance nao zera na virada")
+            self.assertEqual(sorted(ctx["fotografia"]["meses"]), sorted(c26), "a sentinela continua vigiando o ano que fechou")
+            html, texto = b.montar_email(itens, fatos, ctx["hoje"], ns=ns)
+            self.assertIn("Receita líquida 2026", html); self.assertIn("EBITDA 2026", html); self.assertNotIn("Receita líquida YTD", html)
+            self.assertIn("Fechamento de 2026", html)
+            # ---- 2 de janeiro: os dados (D+2) ainda sao de dezembro -- o ritmo e o de dezembro ----
+            _f, _i, ctx0 = b.montar_briefing(ns, hoje=date(2027, 1, 2), aba="DRE CONSOLIDADO", url_orc=url_orc, url_real=url_real)
+            self.assertEqual((_f["ritmo"]["col"], _f["ritmo"]["dia"]), ("12/2026", 31))
+            # ---- 3 de fevereiro: o acumulado de 2027, com 2026 de historico ----
+            fatos, itens, ctx = b.montar_briefing(ns, hoje=date(2027, 2, 3), aba="DRE CONSOLIDADO", url_orc=url_orc, url_real=url_real)
+            self.assertEqual(ctx["rotulo"], "Acumulado YTD até Fevereiro")
+            self.assertEqual((ctx["ano"], ctx["fechamento"], ctx["cols_kpi"], ctx["cols_fechados"]),
+                             (2027, False, ["01/2027", "02/2027"], ["01/2027"]))
+            self.assertEqual(fatos["rec_real"], 118.0); self.assertEqual(fatos["sufixo_acumulado"], "YTD")
+            self.assertEqual(fatos["ano_anterior"]["rec"], 100.0, "janeiro/2027 contra janeiro/2026")
+            ano_a_ano = next(i["texto"] for i in itens if i["rotulo"] == "Ano a ano")
+            self.assertIn("Receita <b>+10,0%</b> e EBITDA <b>+10,0%</b>", ano_a_ano); self.assertIn("(1 mês fechado)", ano_a_ano)
+            self.assertEqual(fatos["ritmo"]["n_hist"], 13, "a chance se apoia nos 12 meses de 2026 e em janeiro")
+            self.assertEqual(len(ctx["fotografia"]["meses"]), 13, "dezembro/2026 continua vigiado em fevereiro de 2027")
+            self.assertEqual(ctx["m_map"]["JANEIRO"], "01/2027")
+            self.assertEqual(ctx["meses_carregados"], c26 + ["01/2027", "02/2027"], "so os meses que as planilhas tem")
+            # ---- em 2026 nada mudou: um arquivo so, o mesmo roteiro de sempre ----
+            fatos, itens, ctx = b.montar_briefing(ns, hoje=date(2026, 9, 4), aba="DRE CONSOLIDADO",
+                                                  url_orc=arquivos["orc26"], url_real=arquivos["real26"])
+            self.assertEqual(ctx["rotulo"], "Acumulado YTD até Setembro"); self.assertEqual(len(ctx["cols_kpi"]), 9)
+            self.assertEqual(ctx["cols_fechados"], c26[:8]); self.assertIsNone(fatos["ano_anterior"])
+            # ---- quem monta em cima do briefing recebe o periodo pronto ----
+            fatos, itens, ctx = b.montar_briefing(ns, hoje=date(2027, 1, 5), aba="DRE CONSOLIDADO", url_orc=url_orc, url_real=url_real)
+            series = b.series_mensais(ns, ctx["list_df_real"], ctx["list_df_orc"], ctx["meses_cols"], ctx["m_map"],
+                                      ate_mes=ctx["cols_fechados"][-1])
+            self.assertEqual(series["rotulos"][0], "Jan"); self.assertEqual(len(series["rotulos"]), 12, "board pack de janeiro: os 12 meses de 2026")
+            self.assertEqual(ctx["url_real"], url_real)
+
+    def test_series_cortam_por_ano_e_mes(self):
+        b = self.modulos["briefing"]
+        if b is None:
+            self.skipTest("briefing.py nao esta na pasta do app")
+        m_map = {"NOV/26": "11/2026", "DEZ/26": "12/2026", "JAN/27": "01/2027", "FEV/27": "02/2027"}
+        valor = lambda lado, linha, cols, exato=False: 1.0   # noqa: E731
+        ate = lambda corte: b.series_departamento(valor, ["x"], m_map, ate_mes=corte)["rotulos"]   # noqa: E731
+        self.assertEqual(ate("01/2027"), ["Nov/26", "Dez/26", "Jan/27"], "corte por coluna: ano e mes, sem perder o ano do rotulo")
+        self.assertEqual(ate("12/2026"), ["Nov/26", "Dez/26"]); self.assertEqual(ate(None), ["Nov/26", "Dez/26", "Jan/27", "Fev/27"])
+        self.assertEqual(b.series_departamento(valor, ["x"], {"JANEIRO": "01/2026", "MARÇO": "03/2026"}, ate_mes=2)["rotulos"], ["Jan"],
+                         "o numero do mes continua valendo para um ano so")
+        self.assertIn("ate_mes=coluna_do_mes(_hoje_bp))", FONTE); self.assertNotIn("ate_mes=_hoje_bp.month", FONTE)
+
+    def test_linha_de_resultado_nao_e_gasto_do_departamento(self):
+        """O escopo 'RESTANTE' do ADM/Financeiro traz receita, margens e EBITDA.
+        Comparadas em modulo como custo, EBITDA ACIMA do orcado saia como
+        'EBITDA passou do orcado', em alerta vermelho para o gestor."""
+        b = self.modulos["briefing"]
+        if b is None:
+            self.skipTest("briefing.py nao esta na pasta do app")
+        ns = {"_nome_sem_numero_dre": lambda l: l.split(" - ", 1)[-1],
+              "ofensores_por_desvio": lambda itens: sorted(({**i, "desvio": i["realizado"] - i["orcado"]} for i in itens
+                                                             if i["realizado"] > i["orcado"]), key=lambda x: -x["desvio"]),
+              "_eh_linha_de_resultado": self.ns["_eh_linha_de_resultado"]}
+        t = {("real", "11 - EBITDA"): 1700.0, ("orc", "11 - EBITDA"): 1300.0,
+             ("real", "3 - Receita Operacional Liquida"): 8100.0, ("orc", "3 - Receita Operacional Liquida"): 7900.0,
+             ("real", "4 - Custo das Vendas"): -3300.0, ("orc", "4 - Custo das Vendas"): -3200.0,
+             ("real", "13 - Depreciação e Amortização"): -40.0, ("orc", "13 - Depreciação e Amortização"): -60.0}
+        valor = lambda lado, linha, cols, exato=False: t.get((lado, linha), 0.0)   # noqa: E731
+        linhas = ["11 - EBITDA", "3 - Receita Operacional Liquida", "4 - Custo das Vendas", "13 - Depreciação e Amortização"]
+        f = b.fatos_do_departamento(valor, linhas, ["01/2027", "02/2027"], "02/2027", "ADM", ns)
+        self.assertEqual([e["conta"] for e in f["estouros"]], ["Custo das Vendas"], "EBITDA e receita acima do orcado nao sao estouro")
+        self.assertEqual((f["gasto_real"], f["gasto_orc"], f["n_contas"]), (3340.0, 3260.0, 2), "e nao entram no gasto do departamento")
+        self.assertEqual([x["conta"] for x in f["folgas"]], ["Depreciação e Amortização"])
+        sem_filtro = b.fatos_do_departamento(valor, linhas, ["01/2027"], "02/2027", "ADM", {k: v for k, v in ns.items() if k != "_eh_linha_de_resultado"})
+        self.assertEqual(sem_filtro["n_contas"], 4, "quem chama sem o detector do app continua como estava")
+        self.assertIn('"_eh_linha_de_resultado": _eh_linha_de_resultado,', FONTE, "o board pack por departamento da tela leva o detector")
+        self.assertIn("_eh_linha_de_resultado", b.SEMENTES)
+        a = self.modulos["alertas"]
+        if a is not None:
+            fatos = {"sufixo_acumulado": "2026", "estouros": [{"conta": "Boleto", "desvio": 800_000.0, "pct": 54.0}]}
+            alerta = a.avaliar_alertas(fatos, date(2027, 1, 4))[0]
+            self.assertEqual(alerta["chave"], "estouro:Boleto:01/2027"); self.assertIn("nos meses fechados de 2026.", alerta["detalhe"])
+            fatos["sufixo_acumulado"] = "YTD"
+            self.assertTrue(a.avaliar_alertas(fatos, date(2027, 3, 4))[0]["detalhe"].endswith("nos meses fechados."))
+
+
+class TesteMesesQueNaoComecaram(unittest.TestCase):
+    """30/12/2026: ate 2026 o periodo padrao nunca passava do mes corrente. Com
+    os exercicios ele passa -- 2027 aberto em dezembro de 2026, ou 2026 + 2027
+    no periodo completo -- e o mes futuro era contado como FECHADO: orcado
+    inteiro, realizado nenhum. A tela dizia "EBITDA 103% abaixo do ritmo
+    orcado" de um janeiro que nem tinha comecado e "folga real de R$ 17,8M em
+    Pessoal" no periodo dos dois anos."""
+
+    @classmethod
+    def setUpClass(cls):
+        class Relogio(datetime):
+            @classmethod
+            def now(cls_, tz=None):
+                return datetime(2026, 12, 30, 10, 0, tzinfo=tz)
+
+        cls.ns = carregar(["meses_depois_de", "meses_que_nao_comecaram", "ressalva_do_ritmo", "_orcado_proporcional",
+                           "montar_fatos_executivos", "montar_narrativa_executiva", "_avaliar_alertas_controladoria",
+                           "_avaliar_alertas_departamento"], extras={"datetime": Relogio})
+
+    @staticmethod
+    def _valor(tabela):
+        def valor(lado, linha, cols, exato=False):
+            return sum(tabela.get((lado, linha, c), 0.0) for c in cols)
+        return valor
+
+    def test_o_que_e_mes_que_nao_comecou(self):
+        depois = self.ns["meses_depois_de"]
+        cols = ["Nome", "11/2026", "12/2026", "01/2027", "02/2027", "Total"]
+        self.assertEqual(depois(cols, "12/2026"), ["01/2027", "02/2027"], "o que nao e mes nao entra")
+        self.assertEqual(depois(cols, "02/2027"), []); self.assertEqual(depois(cols, "10/2026"), ["11/2026", "12/2026", "01/2027", "02/2027"])
+        for sem_referencia in (None, "", "DEZEMBRO", "2026"):
+            self.assertEqual(depois(cols, sem_referencia), [], "sem um mes de referencia nao se tira nada")
+        faltam = self.ns["meses_que_nao_comecaram"]
+        self.assertEqual(faltam(cols, date(2026, 12, 30)), ["01/2027", "02/2027"])
+        self.assertEqual(faltam(cols, date(2027, 1, 1)), ["02/2027"], "o mes corrente ja comecou")
+        self.assertEqual(faltam(cols, date(2027, 3, 1)), [])
+        ressalva = self.ns["ressalva_do_ritmo"]
+        self.assertEqual(ressalva(["11/2026", "12/2026"], date(2026, 12, 30)), "", "periodo que para no mes corrente: o titulo de sempre")
+        self.assertEqual(ressalva(["11/2026", "12/2026", "01/2027"], date(2026, 12, 30), {"12/2026": "DEZ/26"}), " · ritmo até DEZ/26")
+        self.assertEqual(ressalva(["11/2026", "12/2026", "01/2027"], date(2026, 12, 30)), " · ritmo até 12/2026")
+        self.assertEqual(ressalva(["01/2027"], date(2026, 12, 30)), " · período ainda não começou")
+        self.assertEqual(ressalva(["01/2027"], date(2027, 1, 1)), "", "no dia 1 o mes ja e o corrente")
+        # periodo inteiro no futuro: UM aviso acima das abas (todas comparam orcado cheio com lancamento antecipado)
+        self.assertIn("if _ressalva_alertas == RESSALVA_PERIODO_NAO_COMECOU:", FONTE)
+        self.assertIn("**Este período ainda não começou.**", FONTE)
+        self.assertEqual(FONTE.count('{label_periodo_kpi}{_ressalva_alertas}"'), 2, "o titulo dos alertas (controladoria e departamento) leva a ressalva")
+        self.assertIn("_cols_fech_vg = [c for c in cols_kpi if c != _col_corrente_vg and c not in _nao_comecaram_vg]", FONTE,
+                      "as lojas que explicam o gap e o ano a ano olham so mes que terminou")
+
+    def test_bridge_sem_receita_nao_divide_por_um(self):
+        """Sem receita bruta nao existe o 100% do bridge: a conta dividia por 1
+        e cada degrau saia como '-4432695%' (periodo que ainda nao comecou e
+        primeiros dias de janeiro)."""
+        k = FONTE.index("Bridge de Performance (YTD)"); bloco = FONTE[k:k + 6500]
+        self.assertIn("if rec_bruta:\n                st.plotly_chart(fig_waterfall", bloco)
+        self.assertIn("este período ainda não tem \"\n", bloco)
+        self.assertEqual(FONTE.count("st.plotly_chart(fig_waterfall"), 1)
+
+    def test_o_esperado_ate_hoje_nao_conta_mes_futuro(self):
+        orc = pd.DataFrame({"Nome": ["11 - EBITDA"], "11/2026": [100.0], "12/2026": [310.0], "01/2027": [500.0], "02/2027": [700.0]})
+        esperado = self.ns["_orcado_proporcional"]
+        hoje = date(2026, 12, 10)
+        todos = ["11/2026", "12/2026", "01/2027", "02/2027"]
+        ate_hoje = 100.0 + 310.0 * 10 / 31
+        self.assertAlmostEqual(esperado([orc], "11 - EBITDA", ["11/2026", "12/2026"], todos, hoje), ate_hoje)
+        self.assertAlmostEqual(esperado([orc], "11 - EBITDA", todos, todos, hoje), ate_hoje,
+                               msg="os dois meses de 2027 nao tem dia decorrido: entram com zero")
+        self.assertEqual(esperado([orc], "11 - EBITDA", ["01/2027", "02/2027"], todos, hoje), 0.0, "periodo que nao comecou: nada era esperado")
+        self.assertAlmostEqual(esperado([orc], "11 - EBITDA", ["11/2026", "02/2027"], todos, hoje), 100.0, msg="mes fechado segue inteiro")
+        self.assertAlmostEqual(esperado([orc], "11 - EBITDA", todos, todos, date(2027, 3, 5)), 1610.0, msg="tudo fechado: o orcado cheio de sempre")
+
+    def test_os_alertas_medem_o_ritmo_ate_hoje(self):
+        """Relogio em 30/12/2026. Novembro fechou no orcado e dezembro corre no
+        ritmo (30 de 31 dias); janeiro tem so uma despesa antecipada -- grande
+        o bastante para acusar estouro se entrasse como gasto de dezembro."""
+        linhas = ["3 - Receita Operacional Liquida", "11 - EBITDA", "8 - Despesas Operacionais", "  8.3 - Pessoal"]
+        meses = ["11/2026", "12/2026", "01/2027", "02/2027"]
+        orc = pd.DataFrame({"Nome": linhas, **{m: [1000.0, 300.0, -500.0, -500.0] for m in meses}})
+        real = pd.DataFrame({"Nome": linhas, "11/2026": [1000.0, 300.0, -500.0, -500.0], "12/2026": [968.0, 290.0, -484.0, -484.0],
+                             "01/2027": [0.0, -300.0, -300.0, -300.0], "02/2027": [0.0, 0.0, 0.0, 0.0]})
+        m_map = {m: m for m in meses}
+
+        def geral(periodo, realizado=real):
+            return self.ns["_avaliar_alertas_controladoria"]([realizado], [orc], periodo, m_map, linhas, 10, 20, 100)
+
+        def depto(periodo, realizado=real):
+            return self.ns["_avaliar_alertas_departamento"]([realizado], [orc], periodo, m_map, linhas[2:], linhas[2:3], "ADM", 20, 100)
+
+        self.assertEqual(geral(meses[:2]), [], "ate dezembro a empresa esta no ritmo")
+        self.assertEqual(geral(meses), [], "os meses de 2027 nao viram 'EBITDA 58% abaixo do ritmo orcado'")
+        self.assertEqual(geral(meses[2:]), [], "periodo que nem comecou nao dispara nada")
+        self.assertEqual(depto(meses[:2]), []); self.assertEqual(depto(meses), [], "nem 'ADM 46% abaixo do orcado'")
+        self.assertEqual(depto(meses[2:]), [])
+        # o problema de verdade continua aparecendo -- e igual nos dois periodos
+        ruim = real.copy(); ruim["11/2026"] = [600.0, 100.0, -800.0, -800.0]
+        com_problema = geral(meses[:2], ruim)
+        self.assertTrue(any("abaixo do ritmo orçado" in a["titulo"] for a in com_problema))
+        self.assertTrue(any("acima do ritmo orçado" in a["titulo"] for a in com_problema))
+        self.assertEqual(geral(meses, ruim), com_problema, "o periodo dos dois anos acusa exatamente o que o acumulado acusa")
+        self.assertTrue(depto(meses[:2], ruim)); self.assertEqual(depto(meses, ruim), depto(meses[:2], ruim))
+
+    def test_a_leitura_e_do_que_ja_aconteceu(self):
+        linhas = ["3 - Receita Operacional Liquida", "11 - EBITDA", "1 - Receita Operacional Bruta", "8.3 - Pessoal"]
+        t = {}
+        for mes, rec_r, rec_o, eb_r, eb_o, pes_r, pes_o in (("11/2026", 900.0, 1000.0, 250.0, 300.0, 510.0, 500.0),
+                                                        ("12/2026", 880.0, 1000.0, 240.0, 300.0, 480.0, 500.0),
+                                                        ("01/2027", 0.0, 1100.0, -44.0, 330.0, 4.0, 550.0),
+                                                        ("02/2027", 0.0, 1100.0, 0.0, 330.0, 0.0, 550.0)):
+            t.update({("real", linhas[0], mes): rec_r, ("orc", linhas[0], mes): rec_o,
+                      ("real", linhas[1], mes): eb_r, ("orc", linhas[1], mes): eb_o,
+                      ("real", linhas[2], mes): rec_r * 1.1, ("orc", linhas[2], mes): rec_o * 1.1,
+                      ("real", linhas[3], mes): pes_r, ("orc", linhas[3], mes): pes_o})
+        fatos, narrar = self.ns["montar_fatos_executivos"], self.ns["montar_narrativa_executiva"]
+        meses = ["11/2026", "12/2026", "01/2027", "02/2027"]
+        ate_hoje = fatos(self._valor(t), linhas, meses[:2], "12/2026", "DEZ/26")
+        self.assertIsNone(ate_hoje["meses_futuros"], "periodo que para no mes corrente: nada muda")
+        juntos = fatos(self._valor(t), linhas, meses, "12/2026", "DEZ/26")
+        self.assertEqual(juntos["meses_futuros"], {"n": 2, "n_periodo": 4, "primeiro": "01/2027", "ultimo": "02/2027",
+                                                   "rec_orc": 2200.0, "ebitda_orc": 660.0, "rec_real": 0.0, "ebitda_real": -44.0})
+        self.assertEqual({k: v for k, v in juntos.items() if k != "meses_futuros"},
+                         {k: v for k, v in ate_hoje.items() if k != "meses_futuros"},
+                         "tirando o aviso, os fatos sao os do periodo ate o mes corrente")
+        self.assertEqual(juntos["fechado"]["rec_orc"], 1000.0, "base fechada = novembro; os meses de 2027 nao sao 'fechados'")
+        itens, itens_ate_hoje = narrar(juntos), narrar(ate_hoje)
+        self.assertEqual(itens[0]["rotulo"], "Período"); self.assertEqual(itens[0]["tom"], "neutro")
+        self.assertIn("Dos 4 meses escolhidos, <b>2</b> ainda não começaram (Janeiro/2027 a Fevereiro/2027) e ficam fora desta leitura",
+                      itens[0]["texto"])
+        self.assertIn("de receita líquida) não entra nas comparações abaixo.", itens[0]["texto"])
+        self.assertEqual(itens[1:], itens_ate_hoje, "o resto da leitura e o do acumulado, palavra por palavra")
+        um = narrar(fatos(self._valor(t), linhas, meses[:3], "12/2026", "DEZ/26"))[0]["texto"]
+        self.assertIn("Dos 3 meses escolhidos, <b>1</b> ainda não começou (Janeiro/2027) e fica fora desta leitura", um)
+        self.assertIn("o orçado dele (", um)
+
+        # o periodo INTEIRO no futuro: 2027 aberto em dezembro de 2026
+        futuro = fatos(self._valor(t), linhas, meses[2:], "12/2026", "DEZ/26", ritmo={"pct": 50.0}, lojas_gap={"lojas": [1]})
+        self.assertEqual(futuro["meses_futuros"]["n"], futuro["meses_futuros"]["n_periodo"])
+        self.assertEqual((futuro["estouros"], futuro["folgas"], futuro["artefatos"], futuro["concentracao"]), ([], [], [], None))
+        self.assertIsNone(futuro["ritmo"]); self.assertIsNone(futuro["lojas_gap"]); self.assertIsNone(futuro["mes_corrente"])
+        so_um = narrar(futuro)
+        self.assertEqual([i["rotulo"] for i in so_um], ["Período"]); self.assertEqual(so_um[0]["tom"], "neutro")
+        self.assertIn("<b>Janeiro/2027 a Fevereiro/2027</b> ainda não começaram: não há realizado para comparar com o orçado.", so_um[0]["texto"])
+        self.assertIn("O orçado do período é de", so_um[0]["texto"]); self.assertIn("lançamentos antecipados", so_um[0]["texto"])
+        for proibido in ("abaixo do orçado", "Folga", "EBITDA soma", "explicam"):
+            self.assertNotIn(proibido, so_um[0]["texto"])
+        janeiro = narrar(fatos(self._valor(t), linhas, ["01/2027"], "12/2026", "DEZ/26"))
+        self.assertIn("<b>Janeiro/2027</b> ainda não começou:", janeiro[0]["texto"])
+        sem_lancamento = narrar(fatos(self._valor(t), linhas, ["02/2027"], "12/2026", "DEZ/26"))[0]["texto"]
+        self.assertNotIn("antecipados", sem_lancamento, "sem nada lancado no periodo, a frase dos antecipados nao aparece")
+        # quem chama sem dizer o mes corrente (ou com um nome que nao e mes) nao perde mes nenhum
+        self.assertIsNone(fatos(self._valor(t), linhas, meses, "DEZEMBRO", "DEZEMBRO")["meses_futuros"])
 
 
 if __name__ == "__main__":
