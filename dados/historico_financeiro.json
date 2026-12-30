@@ -694,5 +694,112 @@
    "LOJA sem recurso próprio em 18/12",
    "VENDA DIRETA sem recurso próprio em 15/12"
   ]
+ },
+ {
+  "data": "2026-12-15",
+  "saldo": 6750328.699999999,
+  "titulos": [
+   "R$ 3.725.545,75 vencidos e ainda não pagos",
+   "50% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 19/12",
+   "VENDA DIRETA sem recurso próprio em 15/12"
+  ]
+ },
+ {
+  "data": "2026-12-16",
+  "saldo": 5992543.069999999,
+  "titulos": [
+   "R$ 5.317.004,15 vencidos e ainda não pagos",
+   "50% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 19/12"
+  ]
+ },
+ {
+  "data": "2026-12-17",
+  "saldo": 5704040.34,
+  "titulos": [
+   "R$ 5.355.424,75 vencidos e ainda não pagos",
+   "50% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 19/12"
+  ]
+ },
+ {
+  "data": "2026-12-18",
+  "saldo": 5656357.05,
+  "titulos": [
+   "R$ 5.374.081,05 vencidos e ainda não pagos",
+   "50% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 19/12"
+  ]
+ },
+ {
+  "data": "2026-12-21",
+  "saldo": 5805607.51,
+  "titulos": [
+   "R$ 7.187.467,21 vencidos e ainda não pagos",
+   "50% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 21/12"
+  ]
+ },
+ {
+  "data": "2026-12-22",
+  "saldo": 5540031.159999998,
+  "titulos": [
+   "R$ 7.534.525,38 vencidos e ainda não pagos",
+   "50% do desembolso do mês em 3 dias"
+  ]
+ },
+ {
+  "data": "2026-12-23",
+  "saldo": 5622656.210000001,
+  "titulos": [
+   "R$ 56.028,79 vencidos e ainda não pagos",
+   "Reserva do mês em 26% (meta: 30%)",
+   "50% do desembolso do mês em 3 dias",
+   "LOJA sem recurso próprio em 27/12"
+  ]
+ },
+ {
+  "data": "2026-12-24",
+  "saldo": 6751649.829999999,
+  "titulos": [
+   "R$ 60.503,86 vencidos e ainda não pagos",
+   "Reserva do mês em 26% (meta: 30%)",
+   "50% do desembolso do mês em 3 dias"
+  ]
+ },
+ {
+  "data": "2026-12-25",
+  "saldo": 6751649.829999999,
+  "titulos": [
+   "R$ 123.654,64 vencidos e ainda não pagos",
+   "Reserva do mês em 26% (meta: 30%)",
+   "50% do desembolso do mês em 3 dias"
+  ]
+ },
+ {
+  "data": "2026-12-28",
+  "saldo": 7079770.85,
+  "titulos": [
+   "R$ 665.404,92 vencidos e ainda não pagos",
+   "Reserva do mês em 26% (meta: 30%)",
+   "50% do desembolso do mês em 3 dias"
+  ]
+ },
+ {
+  "data": "2026-12-29",
+  "saldo": 8354162.5200000005,
+  "titulos": [
+   "R$ 868.195,78 vencidos e ainda não pagos",
+   "Reserva do mês em 29% (meta: 30%)",
+   "50% do desembolso do mês em 3 dias"
+  ]
+ },
+ {
+  "data": "2026-12-30",
+  "saldo": 8526573.260000002,
+  "titulos": [
+   "51% do desembolso do mês em 3 dias"
+  ]
  }
 ]

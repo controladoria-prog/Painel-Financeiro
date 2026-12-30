@@ -1171,5 +1171,209 @@
    "Serviços de Terceiros",
    "Despesas Estruturais"
   ]
+ },
+ {
+  "data": "2026-12-15",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 13,
+  "rec_mes": 3640392.91,
+  "ritmo_pct": 60.026055795754516,
+  "chance": 0.01,
+  "rec_ytd": 119132891.61,
+  "ebitda_ytd": 31088578.57,
+  "margem_proj": 23.960485913170217,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-16",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 14,
+  "rec_mes": 5368067.33,
+  "ritmo_pct": 82.19110490500228,
+  "chance": 0.01,
+  "rec_ytd": 120860566.03,
+  "ebitda_ytd": 31783266.19,
+  "margem_proj": 24.182362274211727,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-17",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 15,
+  "rec_mes": 6206944.29,
+  "ritmo_pct": 88.69956467684031,
+  "chance": 0.01,
+  "rec_ytd": 121699442.99000001,
+  "ebitda_ytd": 32128849.060000002,
+  "margem_proj": 24.294421460077807,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-18",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 16,
+  "rec_mes": 6649622.52,
+  "ritmo_pct": 89.08650263799642,
+  "chance": 0.01,
+  "rec_ytd": 122142121.22,
+  "ebitda_ytd": 32329536.090000004,
+  "margem_proj": 24.37392609999717,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-21",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 19,
+  "rec_mes": 8362233.210000001,
+  "ritmo_pct": 94.34167316625444,
+  "chance": 0.01849676949101664,
+  "rec_ytd": 123854731.91,
+  "ebitda_ytd": 33110228.66,
+  "margem_proj": 24.678717264540566,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-22",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 20,
+  "rec_mes": 8639866.489999998,
+  "ritmo_pct": 92.60020237700009,
+  "chance": 0.01,
+  "rec_ytd": 123419078.47,
+  "ebitda_ytd": 32350605.620000005,
+  "margem_proj": 24.49408140843682,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-23",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 21,
+  "rec_mes": 9199744.57,
+  "ritmo_pct": 93.90557464711668,
+  "chance": 0.01,
+  "rec_ytd": 123978956.55000001,
+  "ebitda_ytd": 32136875.21,
+  "margem_proj": 24.224921303546726,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-24",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 22,
+  "rec_mes": 9199744.57,
+  "ritmo_pct": 89.6371394358841,
+  "chance": 0.01,
+  "rec_ytd": 123978956.55000001,
+  "ebitda_ytd": 31183235.09,
+  "margem_proj": null,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-25",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 23,
+  "rec_mes": 9199744.57,
+  "ritmo_pct": 85.73987250388913,
+  "chance": 0.01,
+  "rec_ytd": 123978956.55000001,
+  "ebitda_ytd": 31183235.09,
+  "margem_proj": null,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-28",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 26,
+  "rec_mes": 11648201.610000003,
+  "ritmo_pct": 96.03298559358772,
+  "chance": 0.011060927246359875,
+  "rec_ytd": 126427413.59,
+  "ebitda_ytd": 32545924.04,
+  "margem_proj": null,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-29",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 27,
+  "rec_mes": 11708193.790000001,
+  "ritmo_pct": 92.95249211598819,
+  "chance": 0.01,
+  "rec_ytd": 126487405.77000001,
+  "ebitda_ytd": 32459504.659999996,
+  "margem_proj": null,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
+ },
+ {
+  "data": "2026-12-30",
+  "mes_col": "12/2026",
+  "mes": "DEZEMBRO",
+  "dia": 28,
+  "rec_mes": 12094930.899999999,
+  "ritmo_pct": 92.59344875063753,
+  "chance": 0.01,
+  "rec_ytd": 126867365.63,
+  "ebitda_ytd": 32269059.020000003,
+  "margem_proj": null,
+  "estouros": [
+   "Taxa de Emissão de Boleto / Boleto Garantido",
+   "Serviços de Terceiros",
+   "Despesas Estruturais"
+  ]
  }
 ]
