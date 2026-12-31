@@ -2186,15 +2186,18 @@ def opcoes_de_exercicio():
 
 
 def rotulo_do_exercicio(exercicio):
-    """(2026,) -> "2026"; (2026, 2027) -> "2026 + 2027". Um ano solto (2026)
-    ou um rótulo já pronto ("2026 + 2027") voltam como texto, sem desmontar:
+    """(2026,) -> "2026"; (2026, 2027) -> "2026 × 2027". Um ano solto (2026)
+    ou um rótulo já pronto ("2026 × 2027") voltam como texto, sem desmontar:
     é a função que o seletor usa para escrever as opções, e ela não pode
-    estranhar o que recebe."""
+    estranhar o que recebe.
+
+    "×", e não "+" (31/12/2026): os dois anos são COMPARADOS, um ao lado do
+    outro; o "+" prometia uma soma que ninguém queria ver."""
     if isinstance(exercicio, str):
         return exercicio
     if isinstance(exercicio, (int, float)):
         return str(int(exercicio))
-    return " + ".join(str(ano) for ano in (exercicio or ()))
+    return " × ".join(str(ano) for ano in (exercicio or ()))
 
 
 def rotulo_do_periodo_completo(exercicio):
@@ -2336,6 +2339,351 @@ def ressalva_do_ritmo(colunas_periodo, hoje, rotulos=None):
     if not iniciados:
         return RESSALVA_PERIODO_NAO_COMECOU
     return f" · ritmo até {(rotulos or {}).get(iniciados[-1], iniciados[-1])}"
+
+
+# ---------------------------------------------------------------------------
+# COMPARAÇÃO ENTRE OS ANOS (31/12/2026)
+# ---------------------------------------------------------------------------
+# O exercício de dois anos ("2026 × 2027") NÃO soma os anos: põe um AO LADO
+# do outro, no mesmo período. A primeira versão (30/12) emendava os 24 meses
+# numa tela só e somava tudo -- a receita de 2026 mais o orçado de 2027 no
+# mesmo cartão -- e não era isso que se queria ver: era quanto 2027 fica acima
+# ou abaixo de 2026. As funções daqui são as contas dessa tela, sem Streamlit;
+# quem desenha é renderizar_comparacao_de_anos.
+LADO_REALIZADO = "realizado"
+LADO_ORCADO = "orcado"
+MODOS_DA_COMPARACAO = ("Acumulado até o mês", "Só o mês", "Meses escolhidos", "Ano completo")
+# As linhas dos cartões. A base dos percentuais é a receita BRUTA, a régua
+# única do painel (ver "RÉGUA ÚNICA DOS PERCENTUAIS", mais abaixo). A constante
+# mora AQUI desde 31/12/2026: a tela da comparação encerra a página antes de
+# o arquivo chegar ao lugar onde ela era definida.
+LINHA_RECEITA_DOS_PERCENTUAIS = "1 - Receita Operacional Bruta"
+LINHA_DA_LIQUIDA_NA_COMPARACAO = "3 - Receita Operacional Liquida"
+LINHA_DO_EBITDA_NA_COMPARACAO = "11 - EBITDA"
+
+
+def nome_do_lado(lado, ano):
+    """Como cada coluna da comparação se chama na tela: "Realizado 2026", "Orçado 2027"."""
+    return f"{'Realizado' if lado == LADO_REALIZADO else 'Orçado'} {ano}"
+
+
+def bases_da_comparacao(ano_a, ano_b):
+    """As leituras que a comparação oferece, na ordem do seletor: o rótulo e,
+    para cada ano, de que lado sai o número -- (lado do ano A, lado do ano B).
+
+    A do meio existe por causa da virada: enquanto o ano novo não tem mês
+    fechado, o que há dele é o ORÇADO, e a pergunta é quanto ele fica acima
+    ou abaixo do que o ano anterior realizou."""
+    return [
+        (f"Realizado {ano_b} × Realizado {ano_a}", (LADO_REALIZADO, LADO_REALIZADO)),
+        (f"Orçado {ano_b} × Realizado {ano_a}", (LADO_REALIZADO, LADO_ORCADO)),
+        (f"Orçado {ano_b} × Orçado {ano_a}", (LADO_ORCADO, LADO_ORCADO)),
+    ]
+
+
+def padrao_da_comparacao(colunas, ano_b, hoje):
+    """Como a comparação abre: (índice da base, modo do período, mês).
+
+    Com mês FECHADO no ano novo: realizado contra realizado, acumulado até o
+    último mês fechado -- mês em aberto de um lado e fechado do outro não é
+    comparação. Sem mês fechado (a virada do ano): o orçado do ano novo
+    contra o realizado do anterior, no ano completo."""
+    fechados = meses_fechados_do_ano(colunas, ano_b, hoje)
+    if fechados:
+        return 0, MODOS_DA_COMPARACAO[0], int(fechados[-1][:2])
+    return 1, MODOS_DA_COMPARACAO[3], 12
+
+
+def meses_da_comparacao(modo, mes=None, meses=None):
+    """Os meses (números, em ordem de calendário) que valem para os DOIS anos."""
+    if modo == MODOS_DA_COMPARACAO[3]:
+        return list(range(1, 13))
+    if modo == MODOS_DA_COMPARACAO[0]:
+        return list(range(1, max(1, min(12, int(mes or 12))) + 1))
+    if modo == MODOS_DA_COMPARACAO[1]:
+        return [max(1, min(12, int(mes or 12)))]
+    return sorted({int(m) for m in (meses or []) if 1 <= int(m) <= 12})
+
+
+def lista_de_meses_por_extenso(meses):
+    """[1, 2, 3] -> "Janeiro a Março"; [3] -> "Março"; [1, 3, 5] -> "Janeiro,
+    Março e Maio". Sem mês nenhum, texto vazio."""
+    meses = list(meses)
+    nomes = [NOMES_DOS_MESES[m - 1].capitalize() for m in meses]
+    if len(nomes) <= 1:
+        return "".join(nomes)
+    if meses == list(range(meses[0], meses[-1] + 1)):
+        return f"{nomes[0]} a {nomes[-1]}"
+    return ", ".join(nomes[:-1]) + " e " + nomes[-1]
+
+
+def rotulo_dos_meses_comparados(meses):
+    """O período como aparece na faixa do topo e nos títulos."""
+    meses = list(meses)
+    if not meses:
+        return "Nenhum mês"
+    return "Ano completo" if meses == list(range(1, 13)) else lista_de_meses_por_extenso(meses)
+
+
+def colunas_do_ano_nos_meses(ano, meses, existentes=None):
+    """As colunas "MM/AAAA" daquele ano nos meses pedidos; com `existentes`,
+    só as que os dados têm."""
+    colunas = [f"{int(m):02d}/{ano}" for m in meses]
+    return [c for c in colunas if existentes is None or c in existentes]
+
+
+def variacao_percentual(antes, depois):
+    """Quanto `depois` ficou acima (+) ou abaixo (-) de `antes`, em % do
+    MÓDULO de `antes` -- num custo (número negativo), gastar mais dá variação
+    negativa, a mesma leitura do AH da DRE. None quando não há base."""
+    if not antes or antes != antes:
+        return None
+    return (depois - antes) / abs(antes) * 100.0
+
+
+def ressalvas_da_comparacao(anos, lados, meses, hoje, dias_de_defasagem=0, receita_no_mes=None):
+    """Os avisos sobre REALIZADO incompleto nos meses comparados -- é o que
+    faz uma comparação entre anos mentir sem ninguém ter errado conta:
+
+    - mês que ainda não começou: o realizado dele é só lançamento antecipado;
+    - mês em aberto: o realizado vai só até a data dos dados (D+2);
+    - mês recente sem receita: a DRE dele pode não ter entrado na planilha.
+
+    Orçado não tem ressalva: está inteiro desde o primeiro dia.
+
+    `receita_no_mes(posicao, mes)` (opcional) devolve a receita bruta do lado
+    0 (o ano anterior) ou 1 (o ano novo) naquele mês. Com ela, o mês corrente
+    e o anterior a ele são conferidos: realizado SEM receita onde o outro lado
+    tem é sinal de que a DRE do mês ainda não chegou -- os primeiros dias de
+    janeiro. Só esses dois meses: receita zero num mês antigo é fato (loja
+    que ainda não existia), não atraso."""
+    avisos = []
+    recentes = {(hoje.year, hoje.month), (hoje.year, hoje.month - 1) if hoje.month > 1 else (hoje.year - 1, 12)}
+    for posicao, (ano, lado) in enumerate(zip(anos, lados)):
+        if lado != LADO_REALIZADO:
+            continue
+        futuros = [m for m in meses if (ano, m) > (hoje.year, hoje.month)]
+        abertos = [m for m in meses if (ano, m) == (hoje.year, hoje.month)]
+        if futuros:
+            um = len(futuros) == 1
+            avisos.append(
+                f"**{lista_de_meses_por_extenso(futuros)} de {ano}** ainda não {'começou' if um else 'começaram'}: "
+                f"o realizado {'dele' if um else 'deles'} é só o que já foi lançado antecipado, e a comparação "
+                f"pesa contra {ano}."
+            )
+        sem_dado_nenhum = []       # o mês aberto que a data dos dados ainda não alcançou: já está dito
+        if abertos:
+            dados_ate = hoje - timedelta(days=dias_de_defasagem)
+            nome = NOMES_DOS_MESES[abertos[0] - 1].capitalize()
+            if (dados_ate.year, dados_ate.month) == (ano, abertos[0]):
+                ate = f"o realizado dele vai até {dados_ate.strftime('%d/%m')} (os dados chegam D+{dias_de_defasagem})"
+            else:
+                ate = f"ainda não há realizado dele na planilha (os dados chegam D+{dias_de_defasagem})"
+                sem_dado_nenhum = abertos
+            avisos.append(f"**{nome} de {ano}** está em aberto: {ate}.")
+        if receita_no_mes is not None:
+            sem_receita = [m for m in meses if (ano, m) in recentes and m not in sem_dado_nenhum
+                           and abs(receita_no_mes(posicao, m)) < 0.005 and abs(receita_no_mes(1 - posicao, m)) >= 0.005]
+            if sem_receita:
+                um = len(sem_receita) == 1
+                avisos.append(
+                    f"**{lista_de_meses_por_extenso(sem_receita)} de {ano}** {'está' if um else 'estão'} sem receita no "
+                    f"realizado desta visão: se a DRE {'do mês' if um else 'desses meses'} ainda não entrou na planilha, "
+                    f"a comparação pesa contra {ano}."
+                )
+    return avisos
+
+
+def como_gasto_da_dre(valor):
+    """O número da DRE lido como GASTO: o custo, que na DRE é negativo, vira
+    positivo; e o crédito dentro de uma conta de custo (um desconto na folha,
+    um estorno) fica negativo, porque diminui o gasto. É troca de sinal, e
+    não módulo: com módulo o crédito viraria gasto, e as contas de um
+    departamento deixariam de somar o total dele."""
+    return 0.0 - valor
+
+
+def tabela_da_comparacao(linhas, valor_a, valor_b, nome_a, nome_b, base_av_a=0.0, base_av_b=0.0, como_gasto=False):
+    """Uma linha da tabela por conta: o número de cada ano, a análise vertical
+    (% da receita bruta do PRÓPRIO ano) e a variação do ano B sobre o A.
+
+    `valor_a(linha)` e `valor_b(linha)` devolvem o número de cada ano.
+    `como_gasto` é a leitura dos departamentos de custo: o gasto como número
+    positivo (ver como_gasto_da_dre), e aí variação positiva é gasto MAIOR."""
+    ano_a, ano_b = nome_a.split()[-1], nome_b.split()[-1]
+    registros = []
+    for linha in linhas:
+        a, b = valor_a(linha), valor_b(linha)
+        if como_gasto:
+            a, b = como_gasto_da_dre(a), como_gasto_da_dre(b)
+        pct = variacao_percentual(a, b)
+        registros.append({
+            "Conta / Linha DRE": linha,
+            f"{nome_a} (R$)": a,
+            f"AV {ano_a} (%)": (a / base_av_a * 100.0) if base_av_a else 0.0,
+            f"{nome_b} (R$)": b,
+            f"AV {ano_b} (%)": (b / base_av_b * 100.0) if base_av_b else 0.0,
+            "Variação (R$)": b - a,
+            "Variação (%)": float("nan") if pct is None else pct,
+        })
+    return registros
+
+
+def serie_mensal_da_comparacao(valor_no_mes, ano, lado, hoje, existentes):
+    """Os 12 números do ano para o gráfico mês a mês. None onde não há o que
+    desenhar: mês sem coluna na planilha, ou REALIZADO de mês que ainda não
+    começou (uma barrinha de lançamento antecipado ao lado do mês cheio do
+    outro ano só confunde)."""
+    serie = []
+    for mes in range(1, 13):
+        coluna = f"{mes:02d}/{ano}"
+        if coluna not in existentes or (lado == LADO_REALIZADO and (ano, mes) > (hoje.year, hoje.month)):
+            serie.append(None)
+        else:
+            serie.append(valor_no_mes(coluna))
+    return serie
+
+
+def tabela_mensal_da_comparacao(serie_a, serie_b, nome_a, nome_b):
+    """Os números do gráfico mês a mês, em tabela: uma linha por mês, os dois
+    anos lado a lado e a variação. Onde um dos anos não tem o que mostrar
+    (mês sem coluna, realizado de mês que não começou) a célula fica vazia, e
+    a variação também -- comparar com o nada não é comparação."""
+    registros = []
+    for indice, (a, b) in enumerate(zip(serie_a, serie_b)):
+        tem_os_dois = a is not None and b is not None
+        pct = variacao_percentual(a, b) if tem_os_dois else None
+        registros.append({
+            "Mês": NOMES_DOS_MESES[indice].capitalize(),
+            f"{nome_a} (R$)": float("nan") if a is None else a,
+            f"{nome_b} (R$)": float("nan") if b is None else b,
+            "Variação (R$)": (b - a) if tem_os_dois else float("nan"),
+            "Variação (%)": float("nan") if pct is None else pct,
+        })
+    return registros
+
+
+def _cartao_da_comparacao(titulo, a, b, nome_a, maior_e_melhor=True, em_pontos=False):
+    """Um cartão: o número do ano B em destaque, o do ano A e a variação
+    embaixo. A cor é a do efeito -- verde quando a variação ajuda."""
+    delta = b - a
+    if em_pontos:
+        # A diferença sai dos dois percentuais JÁ arredondados, como estão
+        # escritos no cartão: 20,6% contra 24,2% tem de dar 3,6 p.p., e não
+        # os 3,7 da conta com todas as casas.
+        delta = round(b, 1) - round(a, 1)
+        valor_txt, antes_txt = f"{_pct_br(b)}%", f"{_pct_br(a)}%"
+        variacao_txt = f"{'+' if delta >= 0 else '−'}{_pct_br(abs(delta))} p.p."
+    else:
+        valor_txt, antes_txt = formata_brl(b), formata_brl(a)
+        pct = variacao_percentual(a, b)
+        variacao_txt = "sem base de comparação" if pct is None else f"{'+' if pct >= 0 else '−'}{_pct_br(abs(pct))}%"
+    if abs(delta) < 0.005:
+        cor = COLORS["text_muted"]
+    else:
+        cor = COLORS["positive"] if (delta > 0) == maior_e_melhor else COLORS["negative"]
+    return dict(label=titulo, value=valor_txt, value_color=cor,
+                subtext=f"{nome_a}: {antes_txt} · <b>{variacao_txt}</b>", icon="📌")
+
+
+def cartoes_da_comparacao(valor_a, valor_b, nome_a, nome_b, linhas_departamento_raiz=None, linhas_de_detalhe=None):
+    """Os quatro cartões do topo da comparação.
+
+    Na visão da empresa: receita bruta, receita líquida, EBITDA e margem
+    EBITDA (sobre a receita BRUTA, a régua única dos percentuais do painel).
+    Num departamento de custo (`linhas_departamento_raiz`): o gasto dele, o
+    peso desse gasto na receita bruta e as contas que mais subiram e mais
+    caíram de um ano para o outro.
+
+    O gasto do departamento soma as linhas RAIZ (somar grupo e sublinha
+    contaria o mesmo custo duas vezes), com o sinal trocado -- crédito
+    dentro do departamento diminui o gasto. Já a conta que mais subiu e a
+    que mais caiu saem de `linhas_de_detalhe` -- as contas finais do
+    departamento: num departamento de uma raiz só, a "maior alta" entre as
+    raízes seria o próprio total, e não diria onde olhar. Sem essa lista,
+    valem as raízes.
+
+    `valor_a(linha, exato)` / `valor_b(linha, exato)` devolvem o número de
+    cada ano no período comparado."""
+    bruta_a, bruta_b = valor_a(LINHA_RECEITA_DOS_PERCENTUAIS, False), valor_b(LINHA_RECEITA_DOS_PERCENTUAIS, False)
+    sufixo = f" · {nome_b}".upper()
+    if not linhas_departamento_raiz:
+        liquida_a, liquida_b = valor_a(LINHA_DA_LIQUIDA_NA_COMPARACAO, False), valor_b(LINHA_DA_LIQUIDA_NA_COMPARACAO, False)
+        ebitda_a, ebitda_b = valor_a(LINHA_DO_EBITDA_NA_COMPARACAO, False), valor_b(LINHA_DO_EBITDA_NA_COMPARACAO, False)
+        margem_a = (ebitda_a / bruta_a * 100.0) if bruta_a else 0.0
+        margem_b = (ebitda_b / bruta_b * 100.0) if bruta_b else 0.0
+        return [
+            _cartao_da_comparacao("RECEITA BRUTA" + sufixo, bruta_a, bruta_b, nome_a),
+            _cartao_da_comparacao("RECEITA LÍQUIDA" + sufixo, liquida_a, liquida_b, nome_a),
+            _cartao_da_comparacao("EBITDA" + sufixo, ebitda_a, ebitda_b, nome_a),
+            _cartao_da_comparacao("MARGEM EBITDA" + sufixo, margem_a, margem_b, nome_a, em_pontos=True),
+        ]
+    por_linha = {l: (como_gasto_da_dre(valor_a(l, True)), como_gasto_da_dre(valor_b(l, True)))
+                 for l in linhas_departamento_raiz}
+    gasto_a, gasto_b = sum(a for a, _b in por_linha.values()), sum(b for _a, b in por_linha.values())
+    peso_a = (gasto_a / abs(bruta_a) * 100.0) if bruta_a else 0.0
+    peso_b = (gasto_b / abs(bruta_b) * 100.0) if bruta_b else 0.0
+    cartoes = [
+        _cartao_da_comparacao("GASTO DO DEPARTAMENTO" + sufixo, gasto_a, gasto_b, nome_a, maior_e_melhor=False),
+        _cartao_da_comparacao("PESO NA RECEITA BRUTA" + sufixo, peso_a, peso_b, nome_a,
+                              maior_e_melhor=False, em_pontos=True),
+    ]
+    if linhas_de_detalhe:
+        deltas = {l: como_gasto_da_dre(valor_b(l, True)) - como_gasto_da_dre(valor_a(l, True))
+                  for l in linhas_de_detalhe}
+    else:
+        deltas = {l: b - a for l, (a, b) in por_linha.items()}
+    subiu = max(deltas, key=deltas.get) if deltas else None
+    caiu = min(deltas, key=deltas.get) if deltas else None
+    for titulo, linha, cor, vale in (("MAIOR AUMENTO DE GASTO", subiu, COLORS["negative"], lambda d: d > 0.005),
+                                     ("MAIOR REDUÇÃO DE GASTO", caiu, COLORS["positive"], lambda d: d < -0.005)):
+        if linha is not None and vale(deltas[linha]):
+            cartoes.append(dict(label=titulo, value=formata_brl(abs(deltas[linha])), value_color=cor,
+                                subtext=_nome_sem_numero_dre(linha)[:44], icon="📌"))
+        else:
+            cartoes.append(dict(label=titulo, value="—", value_color=COLORS["text_muted"],
+                                subtext="nenhuma conta nessa direção", icon="📌"))
+    return cartoes
+
+
+def comparacao_por_unidade(dados_por_loja, lados, colunas_a, colunas_b, nome_a, nome_b, linhas_departamento_raiz=None):
+    """Uma linha por unidade, um ano ao lado do outro. `dados_por_loja` é o
+    dicionário de carregar_dados_por_loja: {loja: (orçado, realizado)}.
+
+    Na visão da empresa, receita BRUTA e EBITDA de cada loja -- a mesma
+    receita do ranking de unidades e a régua dos percentuais do painel; num
+    departamento de custo (`linhas_departamento_raiz`), o gasto dele em cada
+    loja: as raízes somadas, com o sinal trocado."""
+    lado_a, lado_b = lados
+    ano_a, ano_b = nome_a.split()[-1], nome_b.split()[-1]
+    registros = []
+    for loja, (df_orc, df_real) in dados_por_loja.items():
+        def numero(lado, linha, colunas, exato=False, _o=df_orc, _r=df_real):
+            return get_valor_consolidado_multi([_r if lado == LADO_REALIZADO else _o], linha, colunas,
+                                               exato_linha_sintetica=exato)
+        if linhas_departamento_raiz:
+            a = como_gasto_da_dre(sum(numero(lado_a, l, colunas_a, True) for l in linhas_departamento_raiz))
+            b = como_gasto_da_dre(sum(numero(lado_b, l, colunas_b, True) for l in linhas_departamento_raiz))
+            pct = variacao_percentual(a, b)
+            registros.append({"Unidade": loja, f"Gasto {nome_a} (R$)": a, f"Gasto {nome_b} (R$)": b,
+                              "Var. (R$)": b - a, "Var. (%)": float("nan") if pct is None else pct})
+            continue
+        rec_a, rec_b = numero(lado_a, LINHA_RECEITA_DOS_PERCENTUAIS, colunas_a), numero(lado_b, LINHA_RECEITA_DOS_PERCENTUAIS, colunas_b)
+        eb_a, eb_b = numero(lado_a, LINHA_DO_EBITDA_NA_COMPARACAO, colunas_a), numero(lado_b, LINHA_DO_EBITDA_NA_COMPARACAO, colunas_b)
+        pct_rec, pct_eb = variacao_percentual(rec_a, rec_b), variacao_percentual(eb_a, eb_b)
+        # Cabeçalhos curtos: são sete colunas de número, e com os nomes por
+        # extenso a última saía da tela. Qual lado é de cada ano (realizado ou
+        # orçado) está no título do bloco, e que a receita é a BRUTA, na
+        # legenda dele.
+        registros.append({
+            "Unidade": loja,
+            f"Receita {ano_a} (R$)": rec_a, f"Receita {ano_b} (R$)": rec_b,
+            "Var. rec. (%)": float("nan") if pct_rec is None else pct_rec,
+            f"EBITDA {ano_a} (R$)": eb_a, f"EBITDA {ano_b} (R$)": eb_b,
+            "Var. EBITDA (R$)": eb_b - eb_a,
+            "Var. EBITDA (%)": float("nan") if pct_eb is None else pct_eb,
+        })
+    return registros
 
 
 def ano_de_referencia(colunas_do_periodo, exercicio, hoje_dados, periodo_completo=False):
@@ -2941,11 +3289,16 @@ CHAVE_DO_EXERCICIO = "exercicio_ativo"
 PARAM_EXERCICIO_NA_URL = "exercicio"
 
 
-def exercicio_em_uso():
+def exercicio_em_uso(so_um_ano=False):
     """O exercício desta sessão: o que a pessoa escolheu no seletor; senão o
-    da URL (?exercicio=2027 ou ?exercicio=2026+2027 -- serve para deixar a TV
-    da parede presa num ano); senão o padrão, pela data dos dados."""
-    opcoes = opcoes_de_exercicio()
+    da URL (?exercicio=2027 -- serve para deixar a TV da parede presa num
+    ano --, ou ?exercicio=2026+2027 para abrir na comparação); senão o
+    padrão, pela data dos dados.
+
+    `so_um_ano` (31/12/2026) é o da TV: o par de anos é a tela de comparação
+    da Controladoria, que não cabe no desenho da parede. Com ele, um par
+    escolhido ou vindo da URL é ignorado, e vale o ano padrão."""
+    opcoes = [o for o in opcoes_de_exercicio() if len(o) == 1 or not so_um_ano]
     escolhido = normalizar_exercicio(st.session_state.get(CHAVE_DO_EXERCICIO))
     if escolhido in opcoes:
         return escolhido
@@ -2955,9 +3308,10 @@ def exercicio_em_uso():
     return exercicio_padrao(datetime.now(FUSO_BR).date() - timedelta(days=DIAS_DEFASAGEM_DADOS))
 
 
-def seletor_de_exercicio(onde, chave, rotulo="Exercício:", **opcoes_do_seletor):
-    """Desenha o seletor do exercício (cada ano sozinho ou os anos juntos) em
-    `onde` -- a barra lateral, uma coluna, um popover.
+def seletor_de_exercicio(onde, chave, rotulo="Exercício:", so_um_ano=False, **opcoes_do_seletor):
+    """Desenha o seletor do exercício (cada ano sozinho ou a comparação entre
+    os dois) em `onde` -- a barra lateral, uma coluna, um popover. Com
+    `so_um_ano` (a TV), só os anos sozinhos.
 
     A escolha vai para CHAVE_DO_EXERCICIO num on_change, e NÃO com
     st.rerun(): o exercício é lido lá no topo do arquivo (é ele que decide
@@ -2966,7 +3320,7 @@ def seletor_de_exercicio(onde, chave, rotulo="Exercício:", **opcoes_do_seletor)
     filtros serem desenhados, e o Streamlit apagaria a escolha de todos eles
     (departamento, visão, lojas). O on_change roda antes da execução que o
     próprio clique já provoca, e nenhum filtro se perde."""
-    atual = exercicio_em_uso()
+    atual = exercicio_em_uso(so_um_ano)
 
     def _guardar_exercicio():
         st.session_state[CHAVE_DO_EXERCICIO] = normalizar_exercicio(st.session_state.get(chave))
@@ -2975,8 +3329,8 @@ def seletor_de_exercicio(onde, chave, rotulo="Exercício:", **opcoes_do_seletor)
     # URL, do outro seletor ou do padrão do dia).
     if normalizar_exercicio(st.session_state.get(chave)) != atual:
         st.session_state[chave] = atual
-    onde.selectbox(rotulo, opcoes_de_exercicio(), format_func=rotulo_do_exercicio,
-                   key=chave, on_change=_guardar_exercicio, **opcoes_do_seletor)
+    onde.selectbox(rotulo, [o for o in opcoes_de_exercicio() if len(o) == 1 or not so_um_ano],
+                   format_func=rotulo_do_exercicio, key=chave, on_change=_guardar_exercicio, **opcoes_do_seletor)
     return atual
 
 
@@ -2984,7 +3338,8 @@ def _abrir_outro_exercicio(exercicio):
     st.session_state[CHAVE_DO_EXERCICIO] = exercicio
 
 
-exercicio_ativo = exercicio_em_uso()
+# Na TV (?modo=tv) vale sempre um ano só: ver exercicio_em_uso.
+exercicio_ativo = exercicio_em_uso(so_um_ano=(st.query_params.get("modo") == "tv"))
 try:
     with st.spinner("Conectando às planilhas financeiras..."):
         abas_disponiveis, path_orc, path_real = obter_caminhos_excel(exercicio_ativo)
@@ -6794,7 +7149,7 @@ def renderizar_painel_tv(path_orc, path_real, abas_disponiveis, foco="geral", em
             with st.popover(f"📅 {_rotulo_botao}", width="stretch"):
                 # O exercício mora aqui, junto dos meses (30/12/2026): a TV não
                 # tem barra lateral. A troca recarrega as planilhas do ano.
-                seletor_de_exercicio(st, "tv_sel_exercicio", rotulo="Exercício")
+                seletor_de_exercicio(st, "tv_sel_exercicio", rotulo="Exercício", so_um_ano=True)
                 st.caption("Atalhos")
                 _a1, _a2, _a3, _a4 = st.columns(4)
                 _atalhos = [
@@ -11113,10 +11468,24 @@ def botao_excel(df, nome_arquivo="tabela", colunas_percentual=(), recuos=None, r
                            key=chave, type="tertiary", help=ajuda)
 
 
-def mostrar_tabela(df, *args, nome_excel="tabela", **kwargs):
+def mostrar_tabela(df, *args, nome_excel="tabela", texto_do_vazio=None, **kwargs):
     """st.dataframe + botão de Excel. Devolve o que o st.dataframe devolver
-    (importa para as tabelas com seleção de linha)."""
-    resultado = st.dataframe(df, *args, **kwargs)
+    (importa para as tabelas com seleção de linha). `texto_do_vazio` é o que
+    a célula SEM VALOR mostra no lugar do "None" do Streamlit."""
+    tentativas = ([dict(kwargs, placeholder=texto_do_vazio)] if texto_do_vazio is not None else []) + [kwargs]
+    for opcoes in tentativas:
+        try:
+            resultado = st.dataframe(df, *args, **opcoes)
+            break
+        except TypeError:
+            # Versão do Streamlit que ainda não aceita o texto do vazio: a
+            # tabela sai como sempre saiu. Sem o argumento, o erro é de verdade.
+            if opcoes is kwargs:
+                raise
+    # O texto do vazio existe por causa da comparação entre os anos
+    # (31/12/2026): numa variação sem base -- o ano anterior é zero -- o "None"
+    # parecia defeito. O estilo da tabela não resolve, porque a grade não
+    # aplica a formatação a célula vazia.
     botao_excel(df, nome_arquivo=nome_excel)
     return resultado
 
@@ -16295,6 +16664,350 @@ if st.session_state["painel_escolhido"] == "financeiro":
 # painel normal, abaixo.
 
 
+# ============================================================================
+# 4.9 COMPARAÇÃO ENTRE OS ANOS -- a tela do exercício "2026 × 2027"
+# ============================================================================
+def rodape_do_painel():
+    """A linha do rodapé da Controladoria (o painel de um ano e a comparação
+    entre os anos terminam com a mesma)."""
+    st.markdown(
+        html_compacto("""
+        <div class="footer-note">
+            Controladoria B&A · Painel Financeiro · Os dados ficam guardados até alguém clicar em <b>Atualizar Dados</b>
+        </div>
+        """),
+        unsafe_allow_html=True,
+    )
+
+
+def rodape_da_barra_lateral(email, administrador):
+    """O fim da barra lateral da Controladoria: Atualizar Dados, Trocar
+    Painel, quem está logado e Sair. Virou função em 31/12/2026: a comparação
+    entre os anos encerra a página antes do resto do arquivo, e precisa dos
+    mesmos botões."""
+    st.sidebar.markdown("---")
+    if st.sidebar.button("🔄 Atualizar Dados", width="stretch"):
+        st.cache_data.clear()
+        st.cache_resource.clear()
+        st.rerun()
+
+    st.sidebar.caption(f"Última atualização: {datetime.now(FUSO_BR).strftime('%d/%m/%Y às %H:%M')}")
+
+    # 29/10/2026: o botão do Painel de TV saiu daqui -- mora agora no topo da
+    # aba Painel Executivo, junto da tela que ele abre em tamanho de parede.
+
+    st.sidebar.markdown("---")
+    if st.sidebar.button("🔀 Trocar Painel", width="stretch"):
+        st.session_state["painel_escolhido"] = None
+        st.rerun()
+
+    st.sidebar.markdown("---")
+    perfil = "Administrador" if administrador else "Visualização"
+    st.sidebar.caption(f"👤 {email}  ·  Perfil: **{perfil}**")
+    if st.sidebar.button("🚪 Sair", width="stretch"):
+        st.session_state["usuario_logado"] = None
+        st.session_state["painel_escolhido"] = None
+        limpar_bilhete_sessao()
+        _esquecer_credenciais_no_navegador()
+        st.rerun()
+
+
+def renderizar_comparacao_de_anos(exercicio, list_df_orc, list_df_real, df_ref, label_visao, departamento=None,
+                                  linhas_departamento=(), linhas_departamento_raiz=(), abas_carregadas=(),
+                                  path_orc=None, path_real=None):
+    """A tela do exercício de dois anos ("2026 × 2027"): um ano AO LADO do
+    outro, no mesmo período -- nunca somados.
+
+    Desenha tudo: o período na barra lateral (um só, aplicado a cada ano), a
+    faixa de contexto, a escolha do que comparar (realizado × realizado,
+    orçado do ano novo × realizado do anterior, orçado × orçado), os cartões,
+    o gráfico mês a mês, a DRE comparativa e a comparação por unidade.
+
+    As listas chegam com os 24 meses (as planilhas dos dois anos lidas
+    juntas, cada mês da planilha do seu ano); o ano de cada número sai da
+    coluna "MM/AAAA". Com um departamento ativo só as linhas dele entram, e
+    há dois casos:
+
+    - departamento de CUSTO (MKT, Compras, Suprimentos, RH, Gerência
+      Comercial): tudo é lido como gasto -- número positivo, e variação
+      positiva é gasto maior;
+    - perfil que enxerga a DRE (as coordenações, da receita ao EBITDA, e o
+      ADM/Financeiro, que fica com o resto dela): a comparação é a da
+      empresa, com o sinal da DRE, só que com as linhas dele. Ler receita e
+      EBITDA como "gasto" não faria sentido."""
+    ano_a, ano_b = exercicio[0], exercicio[-1]
+    hoje = datetime.now(FUSO_BR).date()
+    existentes = {str(c) for c in df_ref.columns}
+    colunas_dos_dois = [c for c in colunas_do_exercicio(exercicio) if c in existentes]
+    bases = bases_da_comparacao(ano_a, ano_b)
+    base_padrao, modo_padrao, mes_padrao = padrao_da_comparacao(colunas_dos_dois, ano_b, hoje)
+    nomes_dos_meses = [n.capitalize() for n in NOMES_DOS_MESES]
+    nome_dept = _nome_departamento_curto(departamento) if departamento else ""
+    # Departamento de custo é o que NÃO tem a receita bruta entre as linhas.
+    como_gasto = bool(departamento) and LINHA_RECEITA_DOS_PERCENTUAIS not in {str(l).strip() for l in linhas_departamento}
+    raiz_do_dept = list(linhas_departamento_raiz) if como_gasto else []
+
+    # ---- O PERÍODO, na barra lateral: um só, aplicado a cada ano ----
+    st.sidebar.caption(f"O período abaixo vale para {ano_a} e para {ano_b}: os anos são comparados, não somados.")
+    modo = st.sidebar.radio("Período comparado:", list(MODOS_DA_COMPARACAO),
+                            index=MODOS_DA_COMPARACAO.index(modo_padrao), key="comparacao_modo")
+    mes_escolhido, meses_marcados = mes_padrao, []
+    if modo in MODOS_DA_COMPARACAO[:2]:
+        mes_nome = st.sidebar.selectbox("Mês:", nomes_dos_meses, index=mes_padrao - 1, key="comparacao_mes")
+        mes_escolhido = nomes_dos_meses.index(mes_nome) + 1
+    elif modo == MODOS_DA_COMPARACAO[2]:
+        marcados = st.sidebar.multiselect("Meses:", nomes_dos_meses, default=nomes_dos_meses[:mes_padrao],
+                                          key="comparacao_meses")
+        meses_marcados = [nomes_dos_meses.index(n) + 1 for n in marcados]
+    meses = meses_da_comparacao(modo, mes_escolhido, meses_marcados)
+    rotulo_periodo = rotulo_dos_meses_comparados(meses)
+    colunas_a = colunas_do_ano_nos_meses(ano_a, meses, existentes)
+    colunas_b = colunas_do_ano_nos_meses(ano_b, meses, existentes)
+
+    # ---- faixa de contexto ----
+    _dept_na_faixa = f'<span class="sep">·</span><span>Departamento: <b>{nome_dept}</b></span>' if departamento else ""
+    st.markdown(
+        html_compacto(f"""
+        <div class="top-status-strip">
+            <span class="chip">{label_visao}</span>
+            {_dept_na_faixa}
+            <span class="sep">·</span>
+            <span>Comparação: <b>{ano_a} × {ano_b}</b></span>
+            <span class="sep">·</span>
+            <span>Período: <b>{rotulo_periodo}</b></span>
+            <span class="sep">·</span>
+            <span>Controladoria B&amp;A · Painel Financeiro</span>
+        </div>
+        """),
+        unsafe_allow_html=True,
+    )
+    if not meses:
+        st.info("Escolha ao menos um mês na barra lateral para comparar os dois anos.")
+        return
+    sem_meses = [str(ano) for ano, colunas in ((ano_a, colunas_a), (ano_b, colunas_b)) if not colunas]
+    if sem_meses:
+        st.warning(
+            f"Não encontrei, nesta visão, os meses de {' nem de '.join(sem_meses)}. Clique em **Atualizar Dados**; "
+            "se continuar, confira a planilha desse ano."
+        )
+        if len(sem_meses) == 2:
+            return
+
+    # ---- O QUE comparar ----
+    st.markdown(f'<div class="section-title">⚖️ {ano_a} × {ano_b} — {rotulo_periodo}</div>', unsafe_allow_html=True)
+    base_escolhida = st.radio(
+        "O que comparar:", [rotulo for rotulo, _lados in bases], index=base_padrao, horizontal=True,
+        key="comparacao_base",
+        help=f"Realizado × Realizado mostra o que cada ano entregou nos mesmos meses. Orçado {ano_b} × Realizado "
+             f"{ano_a} mostra quanto o orçamento novo fica acima ou abaixo do que {ano_a} realizou. Orçado × Orçado "
+             "compara os dois orçamentos.",
+    )
+    lado_a, lado_b = dict(bases)[base_escolhida]
+    nome_a, nome_b = nome_do_lado(lado_a, ano_a), nome_do_lado(lado_b, ano_b)
+    st.caption(
+        f"Cada número de {ano_b} aparece ao lado do de {ano_a} para os mesmos meses, e a variação é "
+        f"{nome_b} menos {nome_a}. Nada é somado entre os anos."
+    )
+
+    def numero(lado, linha, colunas, exato=False):
+        return get_valor_consolidado_multi(list_df_real if lado == LADO_REALIZADO else list_df_orc, linha, colunas,
+                                           exato_linha_sintetica=exato)
+
+    def _receita_do_lado_no_mes(posicao, mes):
+        ano, lado = ((ano_a, lado_a), (ano_b, lado_b))[posicao]
+        return numero(lado, LINHA_RECEITA_DOS_PERCENTUAIS, colunas_do_ano_nos_meses(ano, [mes], existentes))
+
+    # O mês sem receita só é conferido onde a receita faz parte da leitura (a
+    # empresa e os perfis com DRE): o gasto de um departamento não depende dela.
+    avisos = ressalvas_da_comparacao((ano_a, ano_b), (lado_a, lado_b), meses, hoje, DIAS_DEFASAGEM_DADOS,
+                                     None if como_gasto else _receita_do_lado_no_mes)
+    if avisos:
+        _pede_atencao = any("ainda não começ" in aviso or "sem receita" in aviso for aviso in avisos)
+        (st.warning if _pede_atencao else st.info)("  \n".join(avisos))
+
+    def valor_a(linha, exato=False):
+        return numero(lado_a, linha, colunas_a, exato)
+
+    def valor_b(linha, exato=False):
+        return numero(lado_b, linha, colunas_b, exato)
+
+    # ---- as linhas desta visão (só as do departamento, quando há um) ----
+    col_nome = "Nome" if "Nome" in df_ref.columns else df_ref.columns[0]
+    linhas_todas = list(df_ref[col_nome].dropna().unique().astype(str))
+    if departamento and linhas_departamento:
+        _do_departamento = set(linhas_departamento)
+        linhas_todas = [l for l in linhas_todas if l in _do_departamento]
+    # As contas FINAIS do departamento de custo (sem os grupos que as somam):
+    # é entre elas que os cartões procuram a maior alta e a maior queda.
+    finais_do_dept = _linhas_folha_do_conjunto(linhas_todas) if como_gasto else []
+    # No departamento de custo a variação positiva é gasto MAIOR: a cor inverte.
+    cor_da_variacao = (lambda v: cor_valor(-v if pd.notna(v) else v)) if como_gasto else cor_valor
+
+    def _pct_ou_traco(v):
+        return "—" if pd.isna(v) else f"{v:+.1f}%"
+
+    # ---- cartões ----
+    st.markdown(render_kpi_row(cartoes_da_comparacao(valor_a, valor_b, nome_a, nome_b, raiz_do_dept or None,
+                                                     finais_do_dept or None)),
+                unsafe_allow_html=True)
+
+    # ---- mês a mês ----
+    st.markdown("<br>", unsafe_allow_html=True)
+    st.markdown('<div class="section-title">📈 Mês a mês: um ano ao lado do outro</div>', unsafe_allow_html=True)
+    total_do_dept = f"Total de {nome_dept}"
+    if como_gasto:
+        # O total (as raízes somadas) e, abaixo, cada conta do departamento.
+        indicadores = [total_do_dept] + linhas_todas
+        indicador_padrao = 0
+    else:
+        indicadores = [l for l in linhas_todas if eh_grupo_sintetico(l)]
+        indicador_padrao = next((i for i, l in enumerate(indicadores) if l.strip() == LINHA_DA_LIQUIDA_NA_COMPARACAO), 0)
+    if indicadores:
+        indicador = st.selectbox("Indicador do gráfico:", indicadores, index=indicador_padrao,
+                                 key="comparacao_indicador", format_func=lambda l: str(l).strip())
+
+        def no_mes(lado):
+            def valor_no_mes(coluna):
+                if como_gasto and indicador == total_do_dept:
+                    return como_gasto_da_dre(sum(numero(lado, l, [coluna], True) for l in raiz_do_dept))
+                bruto = numero(lado, indicador, [coluna], como_gasto)
+                return como_gasto_da_dre(bruto) if como_gasto else bruto
+            return valor_no_mes
+
+        serie_a = serie_mensal_da_comparacao(no_mes(lado_a), ano_a, lado_a, hoje, existentes)
+        serie_b = serie_mensal_da_comparacao(no_mes(lado_b), ano_b, lado_b, hoje, existentes)
+        rotulos_x = [n[:3].capitalize() for n in NOMES_DOS_MESES]
+        destaque = [1.0 if m in meses else 0.35 for m in range(1, 13)]
+        fig_comp = go.Figure()
+        fig_comp.add_trace(go.Bar(
+            x=rotulos_x, y=serie_a, name=nome_a, marker=dict(color=COLORS["secondary"], opacity=destaque),
+            hovertemplate="%{x} · " + nome_a + ": R$ %{y:,.2f}<extra></extra>"))
+        fig_comp.add_trace(go.Bar(
+            x=rotulos_x, y=serie_b, name=nome_b, marker=dict(color=COLORS["accent"], opacity=destaque),
+            hovertemplate="%{x} · " + nome_b + ": R$ %{y:,.2f}<extra></extra>"))
+        estilo_grafico(
+            fig_comp, height=380, barmode="group", bargap=0.25, bargroupgap=0.08,
+            margin=dict(l=20, r=20, t=50, b=40),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+            xaxis=dict(fixedrange=True),
+            yaxis=dict(gridcolor=COLORS["border"], tickprefix="R$ ", tickformat=",.0f", fixedrange=True),
+        )
+        st.plotly_chart(fig_comp, width="stretch", config=CONFIG_PLOTLY_TRAVADO)
+        _legendas_do_grafico = []
+        if len(meses) < 12:
+            _legendas_do_grafico.append("As barras mais claras são os meses fora do período comparado.")
+        if como_gasto:
+            _legendas_do_grafico.append("Gasto em valor positivo; crédito (desconto, estorno) aparece negativo.")
+        if _legendas_do_grafico:
+            st.caption(" ".join(_legendas_do_grafico))
+        with st.expander("🔢 Os números do gráfico, mês a mês"):
+            df_meses = pd.DataFrame(tabela_mensal_da_comparacao(serie_a, serie_b, nome_a, nome_b))
+            _reais_meses = [c for c in df_meses.columns if c.endswith("(R$)")]
+            mostrar_tabela(
+                df_meses.style.format({**{c: formata_brl for c in _reais_meses}, "Variação (%)": _pct_ou_traco},
+                                      na_rep="—").map(cor_da_variacao, subset=["Variação (R$)", "Variação (%)"]),
+                texto_do_vazio="—", width="stretch", height=38 + 35 * 12, hide_index=True,
+                nome_excel=f"Comparacao {ano_a} x {ano_b} mes a mes",
+            )
+
+    # ---- a DRE, linha a linha ----
+    st.markdown("<br>", unsafe_allow_html=True)
+    _titulo_tabela = f"Contas de {nome_dept}" if como_gasto else (f"DRE de {nome_dept}" if departamento else "DRE")
+    st.markdown(f'<div class="section-title">📋 {_titulo_tabela}: {nome_a} × {nome_b} — {rotulo_periodo}</div>',
+                unsafe_allow_html=True)
+    if como_gasto:
+        # Num departamento de custo as contas já vêm "com ponto" (6.24.2.1 -
+        # ...): não há grupo principal para mostrar, e tudo é custo ou
+        # despesa. As escolhas que fazem sentido são todas as contas ou só as
+        # finais -- estas somam o gasto do departamento sem contar nada duas
+        # vezes. A chave é outra para a escolha feita na visão da empresa não
+        # vir junto (e deixar a tabela vazia) quando se troca de perfil.
+        niveis = ["Todas as contas", "Só as contas finais"]
+        nivel = st.radio("Nível:", niveis, index=0, horizontal=True, key="comparacao_nivel_departamento",
+                         help="As contas finais são as que não têm outra conta do departamento abaixo delas: "
+                              "somadas, dão o gasto do departamento.")
+        linhas_tabela = list(finais_do_dept) if nivel == niveis[1] else list(linhas_todas)
+    else:
+        niveis = ["Grupos principais", "Todas as contas", "Custos e despesas"]
+        nivel = st.radio("Nível:", niveis, index=0, horizontal=True, key="comparacao_nivel")
+        if nivel == niveis[0]:
+            linhas_tabela = [l for l in linhas_todas if eh_grupo_sintetico(l)]
+        elif nivel == niveis[2]:
+            linhas_tabela = [l for l in linhas_todas if eh_linha_custos_despesas(l)]
+        else:
+            linhas_tabela = list(linhas_todas)
+    if not linhas_tabela:
+        st.info("Nenhuma conta para mostrar nesta visão com esse nível. Troque o nível acima.")
+    else:
+        bruta_a, bruta_b = valor_a(LINHA_RECEITA_DOS_PERCENTUAIS), valor_b(LINHA_RECEITA_DOS_PERCENTUAIS)
+        df_comp = pd.DataFrame(tabela_da_comparacao(
+            linhas_tabela, valor_a, valor_b, nome_a, nome_b,
+            base_av_a=bruta_a, base_av_b=bruta_b, como_gasto=como_gasto))
+        col_a, col_b = f"{nome_a} (R$)", f"{nome_b} (R$)"
+        col_av_a, col_av_b = f"AV {ano_a} (%)", f"AV {ano_b} (%)"
+        estilo_comp = df_comp.style.format({
+            col_a: formata_brl, col_b: formata_brl, "Variação (R$)": formata_brl,
+            col_av_a: "{:.1f}%", col_av_b: "{:.1f}%", "Variação (%)": _pct_ou_traco,
+        }, na_rep="—").map(cor_da_variacao, subset=["Variação (R$)", "Variação (%)"])
+        if not como_gasto:
+            estilo_comp = estilo_comp.map(cor_valor, subset=[col_a, col_b])
+        _ajuda_variacao = (
+            f"{nome_b} menos {nome_a}. " + (
+                f"Positivo = gasto MAIOR em {ano_b}." if como_gasto
+                else "Positivo melhora o resultado (mais receita ou menos custo); negativo piora.")
+        )
+        if como_gasto:
+            st.caption(f"Gasto em valor positivo; crédito (desconto, estorno) aparece negativo. Variação positiva "
+                       f"= gasto maior em {ano_b}.")
+        mostrar_tabela(
+            estilo_comp, texto_do_vazio="—",
+            column_config={
+                "Conta / Linha DRE": st.column_config.TextColumn("Conta / Linha DRE", width="large"),
+                col_av_a: st.column_config.Column(col_av_a, help=f"% da linha sobre a receita BRUTA de {ano_a} ({nome_a})."),
+                col_av_b: st.column_config.Column(col_av_b, help=f"% da linha sobre a receita BRUTA de {ano_b} ({nome_b})."),
+                "Variação (R$)": st.column_config.Column("Variação (R$)", help=_ajuda_variacao),
+                "Variação (%)": st.column_config.Column(
+                    "Variação (%)", help=_ajuda_variacao + f" Em % do número de {ano_a}; — quando {ano_a} é zero."),
+            },
+            width="stretch", height=38 + 35 * max(1, min(len(df_comp), 17)), hide_index=True,
+            nome_excel=f"Comparacao {ano_a} x {ano_b}",
+        )
+
+    # ---- por unidade ----
+    lojas = _lojas_individuais_das_abas(list(abas_carregadas))
+    if len(lojas) > 1 and path_orc and path_real:
+        st.markdown("<br>", unsafe_allow_html=True)
+        st.markdown(f'<div class="section-title">🏬 Por unidade: {nome_a} × {nome_b} — {rotulo_periodo}</div>',
+                    unsafe_allow_html=True)
+        st.caption(f"O gasto de {nome_dept} em cada unidade." if como_gasto
+                   else "Receita bruta e EBITDA de cada unidade.")
+        with st.spinner("Carregando as unidades dos dois anos..."):
+            dados_por_loja = carregar_dados_por_loja(path_orc, path_real, tuple(lojas))
+        registros_lojas = comparacao_por_unidade(dados_por_loja, (lado_a, lado_b), colunas_a, colunas_b,
+                                                 nome_a, nome_b, raiz_do_dept or None)
+        if not registros_lojas:
+            st.info("Não consegui ler as abas das unidades desta visão nos dois anos.")
+        else:
+            df_lojas = pd.DataFrame(registros_lojas)
+            df_lojas = df_lojas.sort_values(df_lojas.columns[2], ascending=False).reset_index(drop=True)
+            _reais = [c for c in df_lojas.columns if c.endswith("(R$)")]
+            _pcts = [c for c in df_lojas.columns if c.endswith("(%)")]
+            _variacoes = [c for c in df_lojas.columns if c.startswith("Var")]
+            estilo_lojas = df_lojas.style.format(
+                {**{c: formata_brl for c in _reais}, **{c: _pct_ou_traco for c in _pcts}}, na_rep="—"
+            ).map(cor_da_variacao, subset=_variacoes)
+            mostrar_tabela(
+                estilo_lojas, texto_do_vazio="—",
+                # Sem largura fixa na coluna do nome: são oito colunas, e com ela
+                # ajustada ao texto ("VD - VST ALEG 21497") a tabela cabe inteira
+                # também num notebook de 1366 px, sem rolar para o lado.
+                column_config={"Unidade": st.column_config.TextColumn("Unidade")},
+                width="stretch", height=38 + 35 * max(1, min(len(df_lojas), 21)), hide_index=True,
+                nome_excel=f"Comparacao {ano_a} x {ano_b} por unidade",
+            )
+
+
+
 
 # ============================================================================
 # 5. BARRA LATERAL — FILTROS
@@ -16473,13 +17186,13 @@ st.sidebar.markdown("**📅 Período**")
 
 # O EXERCÍCIO vem antes do mês (30/12/2026): cada ano tem as suas planilhas, e
 # é ele que diz quais foram abertas lá em cima. "2026" e "2027" são os anos
-# sozinhos, independentes; "2026 + 2027" põe os dois lado a lado, com os 24
-# meses na mesma tela. Os meses e os rótulos saem daqui -- não há mais ano
-# escrito nesta seção.
+# sozinhos, independentes; "2026 × 2027" é a COMPARAÇÃO entre eles, uma tela
+# própria (ver mais abaixo). Os meses e os rótulos saem daqui -- não há mais
+# ano escrito nesta seção.
 seletor_de_exercicio(
     st.sidebar, "exercicio_sel",
-    help="Cada ano tem as suas planilhas de Orçado e Realizado. Escolha um ano para vê-lo "
-         "sozinho, ou os dois juntos para ter os 24 meses lado a lado e comparar ano contra ano.",
+    help="Cada ano tem as suas planilhas de Orçado e Realizado. Escolha um ano para vê-lo sozinho, "
+         "ou os dois (2026 × 2027) para comparar um com o outro no mesmo período -- sem somar.",
 )
 rotulo_exercicio = rotulo_do_exercicio(exercicio_ativo)
 exercicio_duplo = len(exercicio_ativo) > 1
@@ -16540,9 +17253,25 @@ if departamento_ativo:
         linhas_departamento_informativas.extend(_resolver_termo_departamento(termo, linhas_dre_todas_painel))
     linhas_departamento_informativas = list(dict.fromkeys(linhas_departamento_informativas))
 
-# A terceira opção leva o exercício no nome ("ANO COMPLETO (2027)", "PERÍODO
-# COMPLETO (2026 + 2027)"), mas o VALOR dela é fixo: assim a escolha do modo
-# sobrevive à troca de exercício em vez de voltar para "Mês Selecionado".
+# ---- COMPARAÇÃO ENTRE OS ANOS (31/12/2026) ----
+# "2026 × 2027" NÃO soma os dois anos: põe um ao lado do outro, no mesmo
+# período. É uma tela própria, desenhada aqui com o que a barra lateral já
+# resolveu (visão, departamento, as listas com os 24 meses), e o painel de um
+# ano só -- todo o resto deste arquivo -- não roda nesta visão.
+if exercicio_duplo:
+    renderizar_comparacao_de_anos(
+        exercicio_ativo, list_df_orc, list_df_real, df_ref, label_visao,
+        departamento=departamento_ativo, linhas_departamento=linhas_departamento_resolvidas,
+        linhas_departamento_raiz=linhas_departamento_raiz, abas_carregadas=abas_para_carregar,
+        path_orc=path_orc, path_real=path_real,
+    )
+    rodape_da_barra_lateral(usuario_atual["email"], eh_admin)
+    rodape_do_painel()
+    st.stop()
+
+# A terceira opção leva o exercício no nome ("ANO COMPLETO (2027)"), mas o
+# VALOR dela é fixo: assim a escolha do modo sobrevive à troca de exercício em
+# vez de voltar para "Mês Selecionado".
 MODO_PERIODO_COMPLETO = "Período Completo"
 rotulo_periodo_completo = rotulo_do_periodo_completo(exercicio_ativo)
 tipo_periodo = st.sidebar.radio(
@@ -16642,31 +17371,7 @@ m_map_hist = dict(zip(
 # tudo o que desenha "até hoje".
 meses_ate_hoje = [c for c in meses_cols if (int(c[3:]), int(c[:2])) <= (_hoje_periodo.year, _hoje_periodo.month)]
 
-st.sidebar.markdown("---")
-if st.sidebar.button("🔄 Atualizar Dados", width="stretch"):
-    st.cache_data.clear()
-    st.cache_resource.clear()
-    st.rerun()
-
-st.sidebar.caption(f"Última atualização: {datetime.now(FUSO_BR).strftime('%d/%m/%Y às %H:%M')}")
-
-# 29/10/2026: o botão do Painel de TV saiu daqui -- mora agora no topo da
-# aba Painel Executivo, junto da tela que ele abre em tamanho de parede.
-
-st.sidebar.markdown("---")
-if st.sidebar.button("🔀 Trocar Painel", width="stretch"):
-    st.session_state["painel_escolhido"] = None
-    st.rerun()
-
-st.sidebar.markdown("---")
-perfil_label = "Administrador" if eh_admin else "Visualização"
-st.sidebar.caption(f"👤 {usuario_atual['email']}  ·  Perfil: **{perfil_label}**")
-if st.sidebar.button("🚪 Sair", width="stretch"):
-    st.session_state["usuario_logado"] = None
-    st.session_state["painel_escolhido"] = None
-    limpar_bilhete_sessao()
-    _esquecer_credenciais_no_navegador()
-    st.rerun()
+rodape_da_barra_lateral(usuario_atual["email"], eh_admin)
 
 
 # ============================================================================
@@ -21109,8 +21814,9 @@ def excel_do_rascunho(df, totais, meses_ano, premissas, meses_fechados, ano_base
 CODIGO_MKT_GESTAO_CP = "6.24.2"
 CODIGOS_MKT_FORA_1PCT = ["6.24.2.5", "6.24.2.6"]
 # A receita que serve de base a todo "% da receita" e "por R$ 1.000 vendidos"
-# dos departamentos: a BRUTA (régua única dos percentuais, 10/12/2026).
-LINHA_RECEITA_DOS_PERCENTUAIS = "1 - Receita Operacional Bruta"
+# dos departamentos: a BRUTA (régua única dos percentuais, 10/12/2026). É a
+# constante LINHA_RECEITA_DOS_PERCENTUAIS, definida lá em cima, junto das
+# contas da comparação entre os anos (a tela dela roda antes desta linha).
 CANAIS_MKT = [
     ("Loja", "LJ CONSOLIDADO", True),
     ("Venda Direta", "VD CONSOLIDADO", False),
@@ -27143,11 +27849,4 @@ if eh_admin and not departamento_ativo:
 # ============================================================================
 # 9. RODAPÉ
 # ============================================================================
-st.markdown(
-    html_compacto(f"""
-    <div class="footer-note">
-        Controladoria B&A · Painel Financeiro · Os dados ficam guardados até alguém clicar em <b>Atualizar Dados</b>
-    </div>
-    """),
-    unsafe_allow_html=True,
-)
+rodape_do_painel()

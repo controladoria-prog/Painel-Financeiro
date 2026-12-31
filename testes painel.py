@@ -97,9 +97,20 @@ DEPENDENCIAS = {
     "_abas_da_planilha": ["_abrir_excel"],
     "opcoes_de_exercicio": ["anos_com_planilha"],
     "exercicio_padrao": ["anos_com_planilha"],
+    "exercicio_em_uso": ["opcoes_de_exercicio", "normalizar_exercicio", "exercicio_padrao"],
+    "seletor_de_exercicio": ["exercicio_em_uso", "opcoes_de_exercicio", "normalizar_exercicio", "rotulo_do_exercicio"],
     "rotulo_do_periodo_completo": ["rotulo_do_exercicio"],
     "meses_decorridos_do_ano": ["colunas_do_ano"],
     "meses_fechados_do_ano": ["colunas_do_ano"],
+    # Comparacao entre os anos (31/12/2026): o exercicio "2026 x 2027".
+    "padrao_da_comparacao": ["meses_fechados_do_ano"],
+    "rotulo_dos_meses_comparados": ["lista_de_meses_por_extenso"],
+    "ressalvas_da_comparacao": ["lista_de_meses_por_extenso"],
+    "tabela_da_comparacao": ["variacao_percentual", "como_gasto_da_dre"],
+    "tabela_mensal_da_comparacao": ["variacao_percentual"],
+    "_cartao_da_comparacao": ["variacao_percentual", "_pct_br", "formata_brl"],
+    "cartoes_da_comparacao": ["_cartao_da_comparacao", "como_gasto_da_dre", "formata_brl", "_nome_sem_numero_dre"],
+    "comparacao_por_unidade": ["get_valor_consolidado_multi", "variacao_percentual", "como_gasto_da_dre"],
     "legenda_do_periodo": ["colunas_acumuladas_ate"],
     "fatos_do_ritmo": ["_fator_proporcional_mes_corrente", "get_valor_consolidado_multi", "probabilidade_de_bater_meta"],
     "_painel_dept_comercial": ["fracao_do_ano_decorrida"],
@@ -246,8 +257,20 @@ CONSTANTES_DE_DEPENDENCIA = {
     "_indice_dre": ["_INDICES_DRE", "_MAX_INDICES_DRE"],
     # Exercicios (30/12/2026): um par de planilhas por ano.
     "anos_com_planilha": ["EXERCICIOS"], "normalizar_exercicio": ["EXERCICIOS"],
+    "exercicio_em_uso": ["CHAVE_DO_EXERCICIO", "PARAM_EXERCICIO_NA_URL", "DIAS_DEFASAGEM_DADOS"],
+    "seletor_de_exercicio": ["CHAVE_DO_EXERCICIO"],
     "_planilhas_do_ano": ["EXERCICIOS"], "obter_caminhos_excel": ["ABAS_QUE_NAO_SAO_UNIDADE"],
     "rotulos_dos_meses": ["NOMES_DOS_MESES"], "legenda_do_periodo": ["NOMES_DOS_MESES"],
+    # Comparacao entre os anos (31/12/2026).
+    "nome_do_lado": ["LADO_REALIZADO"], "bases_da_comparacao": ["LADO_REALIZADO", "LADO_ORCADO"],
+    "padrao_da_comparacao": ["MODOS_DA_COMPARACAO"], "meses_da_comparacao": ["MODOS_DA_COMPARACAO"],
+    "lista_de_meses_por_extenso": ["NOMES_DOS_MESES"],
+    "ressalvas_da_comparacao": ["LADO_REALIZADO", "NOMES_DOS_MESES"],
+    "serie_mensal_da_comparacao": ["LADO_REALIZADO"], "tabela_mensal_da_comparacao": ["NOMES_DOS_MESES"],
+    "_cartao_da_comparacao": ["COLORS"],
+    "cartoes_da_comparacao": ["COLORS", "LINHA_RECEITA_DOS_PERCENTUAIS", "LINHA_DA_LIQUIDA_NA_COMPARACAO",
+                              "LINHA_DO_EBITDA_NA_COMPARACAO"],
+    "comparacao_por_unidade": ["LADO_REALIZADO", "LINHA_RECEITA_DOS_PERCENTUAIS", "LINHA_DO_EBITDA_NA_COMPARACAO"],
     "exercicio_com_historico": ["EXERCICIOS"],
     "caminho_composto": ["SEPARADOR_DE_EXERCICIOS"], "partes_do_caminho": ["SEPARADOR_DE_EXERCICIOS"],
     "so_linhas_da_dre": ["PADRAO_LINHA_DRE"],
@@ -639,7 +662,11 @@ class TesteAlertasDoFluxo(unittest.TestCase):
             # segunda linha de saldo na mesma data somaria 6 mi de abertura e
             # o teste quebrava uma vez por mes (01/10/2026).
             linhas.append(self._linha("LOJA", "saldo", 0, 5_000_000.0))
-        linhas += [self._linha("LOJA", "saida", 1, -4_000_000.0)]
+        # A saida vence amanha -- menos no ULTIMO dia do mes, em que amanha ja
+        # e o mes seguinte e ela sairia da reserva DESTE mes: o teste quebrava
+        # todo dia 30/31 (visto em 31/12/2026). Nesse dia ela vence hoje.
+        amanha_e_este_mes = (self.hoje + pd.Timedelta(days=1)).month == self.hoje.month
+        linhas += [self._linha("LOJA", "saida", 1 if amanha_e_este_mes else 0, -4_000_000.0)]
         reserva = [a for a in self._rodar(linhas) if "Reserva do mês" in a["titulo"]]
         self.assertEqual(len(reserva), 1, "a reserva em 20% tem de disparar o alerta")
         self.assertIn("20%", reserva[0]["titulo"])
@@ -5912,7 +5939,8 @@ class TestePainelTV(unittest.TestCase):
         self.assertIn("meses_cols_tv = colunas_do_exercicio(exercicio)", bloco)
         self.assertIn("nomes_meses_tv = rotulos_dos_meses(meses_cols_tv, com_ano=len(exercicio) > 1)", bloco)
         self.assertIn('if st.session_state.get("_tv_exercicio_dos_meses") != exercicio:', bloco)
-        self.assertIn('seletor_de_exercicio(st, "tv_sel_exercicio", rotulo="Exercício")', bloco)
+        # 31/12/2026: a TV so mostra um ano -- o par de anos e a tela de comparacao da Controladoria
+        self.assertIn('seletor_de_exercicio(st, "tv_sel_exercicio", rotulo="Exercício", so_um_ano=True)', bloco)
         self.assertNotIn('"01/2026"', bloco)
 
     def test_os_meses_saem_em_ordem_de_calendario(self):
@@ -11696,21 +11724,23 @@ class TesteExercicios(unittest.TestCase):
 
     def test_qualquer_jeito_de_dizer_o_exercicio_vira_a_mesma_tupla(self):
         n = self.ns["normalizar_exercicio"]
-        for entrada in ((2027, 2026), [2026, 2027], "2026+2027", "2026 + 2027", "2026,2027", "2027 2026", {2026, 2027}):
+        for entrada in ((2027, 2026), [2026, 2027], "2026+2027", "2026 + 2027", "2026 × 2027", "2026,2027", "2027 2026",
+                        {2026, 2027}):
             self.assertEqual(n(entrada), (2026, 2027), entrada)
         self.assertEqual(n(2027), (2027,)); self.assertEqual(n("2026"), (2026,)); self.assertEqual(n((2026,)), (2026,))
         self.assertEqual(n("2025+2026"), (2026,), "ano sem planilha cai fora")
         for vazio in (None, "", "abc", 1999, [], True, "2030"):
             self.assertIsNone(n(vazio), vazio)
         r = self.ns["rotulo_do_exercicio"]
-        self.assertEqual(r((2026,)), "2026"); self.assertEqual(r((2026, 2027)), "2026 + 2027")
-        # e a funcao que escreve as opcoes do seletor: nao pode desmontar um texto ("2 + 0 + 2 + 6")
-        self.assertEqual(r("2026 + 2027"), "2026 + 2027"); self.assertEqual(r(2027), "2027"); self.assertEqual(r(None), "")
+        # 31/12/2026: "×" de comparacao -- os dois anos ficam lado a lado; o "+" prometia uma soma
+        self.assertEqual(r((2026,)), "2026"); self.assertEqual(r((2026, 2027)), "2026 × 2027")
+        # e a funcao que escreve as opcoes do seletor: nao pode desmontar um texto ("2 × 0 × 2 × 6")
+        self.assertEqual(r("2026 × 2027"), "2026 × 2027"); self.assertEqual(r(2027), "2027"); self.assertEqual(r(None), "")
         self.assertEqual(self.ns["opcoes_de_exercicio"](), [(2026,), (2027,), (2026, 2027)])
         c = self.ns["rotulo_do_periodo_completo"]
         self.assertEqual(c((2026,)), "ANO COMPLETO (2026)", "o rotulo de 2026 e o que a tela sempre mostrou")
         self.assertEqual(c((2027,)), "ANO COMPLETO (2027)")
-        self.assertEqual(c((2026, 2027)), "PERÍODO COMPLETO (2026 + 2027)")
+        self.assertEqual(c((2026, 2027)), "PERÍODO COMPLETO (2026 × 2027)")
 
     def test_o_painel_abre_no_ano_da_data_dos_dados(self):
         """A data que chega aqui ja vem descontada da defasagem (D+2): nos dois
@@ -11897,7 +11927,7 @@ class TesteExercicios(unittest.TestCase):
         self.assertIn("format_func=lambda modo: rotulo_periodo_completo if modo == MODO_PERIODO_COMPLETO else modo,", bloco)
         self.assertIn("<span>Exercício: <b>{rotulo_exercicio}</b></span>", FONTE, "a faixa do topo diz qual exercicio esta na tela")
         # o exercicio e resolvido no topo (e ele que decide quais planilhas abrir) e a troca nao usa st.rerun()
-        self.assertIn("exercicio_ativo = exercicio_em_uso()", FONTE)
+        self.assertIn('exercicio_ativo = exercicio_em_uso(so_um_ano=(st.query_params.get("modo") == "tv"))', FONTE)
         self.assertIn("abas_disponiveis, path_orc, path_real = obter_caminhos_excel(exercicio_ativo)", FONTE)
         k = FONTE.index("def seletor_de_exercicio("); corpo = FONTE[k:FONTE.index("\ndef ", k + 10)]
         self.assertIn("on_change=_guardar_exercicio", corpo)
@@ -12501,6 +12531,473 @@ class TesteMesesQueNaoComecaram(unittest.TestCase):
         self.assertNotIn("antecipados", sem_lancamento, "sem nada lancado no periodo, a frase dos antecipados nao aparece")
         # quem chama sem dizer o mes corrente (ou com um nome que nao e mes) nao perde mes nenhum
         self.assertIsNone(fatos(self._valor(t), linhas, meses, "DEZEMBRO", "DEZEMBRO")["meses_futuros"])
+
+
+# ============================================================================
+# 9z. COMPARACAO ENTRE OS ANOS -- o exercicio "2026 x 2027" (31/12/2026)
+# ============================================================================
+class TesteComparacaoDeAnos(unittest.TestCase):
+    """A primeira versao do exercicio de dois anos (30/12/2026) emendava os 24
+    meses numa tela so e SOMAVA tudo: a receita realizada de 2026 mais o orcado
+    de 2027 no mesmo cartao. Nao era isso que se queria: era ver um ano AO LADO
+    do outro, no mesmo periodo. Desde 31/12 o exercicio "2026 x 2027" e uma
+    tela propria de comparacao, e estes testes guardam as contas dela."""
+
+    @classmethod
+    def setUpClass(cls):
+        from datetime import timedelta
+        cls.ns = carregar(
+            ["nome_do_lado", "bases_da_comparacao", "padrao_da_comparacao", "meses_da_comparacao",
+             "lista_de_meses_por_extenso", "rotulo_dos_meses_comparados", "colunas_do_ano_nos_meses",
+             "variacao_percentual", "como_gasto_da_dre", "ressalvas_da_comparacao", "tabela_da_comparacao",
+             "serie_mensal_da_comparacao", "tabela_mensal_da_comparacao", "_cartao_da_comparacao", "cartoes_da_comparacao",
+             "comparacao_por_unidade", "rotulo_do_exercicio", "mostrar_tabela"],
+            extras={"timedelta": timedelta})
+        cls.cols = [f"{m:02d}/{a}" for a in (2026, 2027) for m in range(1, 13)]
+
+    # ------------------------------------------------------------------ a tela
+    def test_o_par_de_anos_abre_a_comparacao_e_para_ali(self):
+        """O exercicio de dois anos desenha a comparacao e ENCERRA a pagina: o
+        painel de um ano (que somaria os 24 meses) nao roda nessa visao."""
+        self.assertEqual(self.ns["rotulo_do_exercicio"]((2026, 2027)), "2026 × 2027", "e 'contra', nao 'mais'")
+        gancho = FONTE.index("if exercicio_duplo:\n    renderizar_comparacao_de_anos(")
+        bloco = FONTE[gancho:gancho + 700]
+        self.assertIn('rodape_da_barra_lateral(usuario_atual["email"], eh_admin)\n    rodape_do_painel()\n    st.stop()', bloco)
+        # o gancho vem ANTES dos filtros de periodo do painel de um ano
+        self.assertLess(gancho, FONTE.index("MODO_PERIODO_COMPLETO = "), "o periodo de um ano so nao pode ser desenhado na comparacao")
+        self.assertEqual(FONTE.count("renderizar_comparacao_de_anos("), 2, "a definicao e UMA chamada")
+        # a barra lateral e o rodape sao os mesmos nos dois caminhos
+        self.assertEqual(FONTE.count('rodape_da_barra_lateral(usuario_atual["email"], eh_admin)'), 2)
+        self.assertEqual(FONTE.count("\nrodape_do_painel()"), 1); self.assertEqual(FONTE.count("    rodape_do_painel()\n    st.stop()"), 1)
+        # a TV da parede nao tem a comparacao: so um ano
+        self.assertIn('exercicio_ativo = exercicio_em_uso(so_um_ano=(st.query_params.get("modo") == "tv"))', FONTE)
+
+    def test_tudo_que_a_comparacao_usa_existe_antes_do_gancho(self):
+        """A pagina termina no gancho (st.stop): funcao ou constante definida
+        DEPOIS dele nao existe quando a comparacao roda -- NameError em
+        producao, e a suite verde. Foi assim com LINHA_RECEITA_DOS_PERCENTUAIS,
+        que morava milhares de linhas abaixo. Aqui a arvore do arquivo e
+        percorrida em cadeia a partir da tela da comparacao."""
+        import builtins
+        gancho = next(no.lineno for no in ARVORE.body if isinstance(no, ast.If)
+                      and isinstance(no.test, ast.Name) and no.test.id == "exercicio_duplo")
+        definido, funcoes = {}, {}
+        for no in ARVORE.body:
+            if isinstance(no, (ast.FunctionDef, ast.ClassDef)):
+                definido.setdefault(no.name, no.lineno); funcoes.setdefault(no.name, no)
+            elif isinstance(no, (ast.Import, ast.ImportFrom)):
+                for apelido in no.names:
+                    definido.setdefault((apelido.asname or apelido.name).split(".")[0], no.lineno)
+            else:
+                for sub in ast.walk(no):
+                    if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store):
+                        definido.setdefault(sub.id, sub.lineno)
+
+        def globais_usados(func):
+            locais = {a.arg for a in ast.walk(func) if isinstance(a, ast.arg)}
+            for sub in ast.walk(func):
+                if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store):
+                    locais.add(sub.id)
+                if isinstance(sub, ast.FunctionDef) and sub is not func:
+                    locais.add(sub.name)
+            return {s.id for s in ast.walk(func) if isinstance(s, ast.Name) and isinstance(s.ctx, ast.Load)} - locais
+
+        visto, fila, tarde = set(), ["renderizar_comparacao_de_anos", "rodape_da_barra_lateral", "rodape_do_painel"], []
+        while fila:
+            nome = fila.pop()
+            if nome in visto:
+                continue
+            visto.add(nome)
+            for g in globais_usados(funcoes[nome]) if nome in funcoes else ():
+                if g in vars(builtins) or g not in definido:
+                    continue          # nome que nao existe no modulo e assunto do pyflakes (TesteNomesIndefinidos)
+                if definido[g] > gancho:
+                    tarde.append(f"{nome} usa {g}, definido na linha {definido[g]} (o gancho e a {gancho})")
+                if g in funcoes:
+                    fila.append(g)
+        self.assertGreater(len([v for v in visto if v in funcoes]), 40, "a cadeia da tela tem de ter sido percorrida")
+        self.assertEqual(sorted(set(tarde)), [])
+
+    def test_a_tela_separa_departamento_de_custo_de_perfil_com_dre(self):
+        """Departamento de custo le tudo como gasto. As coordenacoes (da
+        receita ao EBITDA) e o ADM/Financeiro (o resto da DRE) tem receita e
+        resultado entre as linhas: 'gasto do departamento' de R$ 225 milhoes
+        e 'maior aumento de gasto: Vendas de mercadorias' foi o que saiu
+        antes desta separacao."""
+        i = FONTE.index("def renderizar_comparacao_de_anos("); tela = FONTE[i:FONTE.index("\n# 5. BARRA LATERAL", i)]
+        self.assertIn("como_gasto = bool(departamento) and LINHA_RECEITA_DOS_PERCENTUAIS not in "
+                      "{str(l).strip() for l in linhas_departamento}", tela)
+        self.assertIn("raiz_do_dept = list(linhas_departamento_raiz) if como_gasto else []", tela)
+        self.assertIn("finais_do_dept = _linhas_folha_do_conjunto(linhas_todas) if como_gasto else []", tela)
+        # o nivel da tabela do departamento tem chave propria: a escolha da empresa nao vem junto
+        self.assertIn('key="comparacao_nivel_departamento"', tela); self.assertIn('key="comparacao_nivel")', tela)
+        # variacao sem base aparece como travessao, nas tres tabelas (meses do grafico, contas e unidades)
+        self.assertEqual(tela.count('texto_do_vazio="—"'), 3)
+        self.assertNotIn("abs(", tela, "na tela nada e lido em modulo: gasto e troca de sinal")
+        # nada de somar os dois anos: cada numero sai das colunas do proprio ano
+        self.assertIn("colunas_a = colunas_do_ano_nos_meses(ano_a, meses, existentes)", tela)
+        self.assertIn("colunas_b = colunas_do_ano_nos_meses(ano_b, meses, existentes)", tela)
+        self.assertNotIn("colunas_a + colunas_b", tela); self.assertNotIn("colunas_dos_dois)", tela.split("padrao_da_comparacao(colunas_dos_dois, ano_b, hoje)")[1])
+
+    def test_o_exercicio_da_sessao_e_o_da_tv(self):
+        """Quem escolhe o exercicio: o seletor (a sessao), depois a URL, depois
+        o padrao do dia. Na TV da parede o par de anos nao vale -- a comparacao
+        e tela da Controladoria --, e ela cai no ano padrao."""
+        from datetime import timedelta
+        desenhados = []
+
+        class Lugar:
+            def selectbox(self, rotulo, opcoes, **k):
+                desenhados.append((rotulo, list(opcoes), [k["format_func"](o) for o in opcoes]))
+
+        class St:
+            session_state, query_params = {}, {}
+
+        def no_dia(ano, mes, dia):
+            class Relogio(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return datetime(ano, mes, dia, 10, 0, tzinfo=tz)
+            return carregar(["exercicio_em_uso", "seletor_de_exercicio"],
+                            extras={"datetime": Relogio, "timedelta": timedelta, "st": St})
+
+        ns = no_dia(2026, 12, 31)
+        em_uso = ns["exercicio_em_uso"]
+        self.assertEqual(em_uso(), (2026,), "sem escolha nenhuma: o ano da data dos dados")
+        St.session_state = {"exercicio_ativo": (2026, 2027)}
+        self.assertEqual(em_uso(), (2026, 2027)); self.assertEqual(em_uso(so_um_ano=True), (2026,), "a TV nao abre a comparacao")
+        St.session_state, St.query_params = {}, {"exercicio": "2026+2027"}
+        self.assertEqual(em_uso(), (2026, 2027), "o link pode abrir direto na comparacao")
+        self.assertEqual(em_uso(so_um_ano=True), (2026,))
+        St.query_params = {"exercicio": "2027"}
+        self.assertEqual(em_uso(), (2027,)); self.assertEqual(em_uso(so_um_ano=True), (2027,), "a TV presa num ano continua presa")
+        St.session_state = {"exercicio_ativo": (2026,)}
+        self.assertEqual(em_uso(), (2026,), "o seletor vale mais que a URL")
+        St.session_state, St.query_params = {"exercicio_ativo": (2026, 2027)}, {"exercicio": "2027"}
+        self.assertEqual(em_uso(so_um_ano=True), (2027,), "na TV, com o par na sessao, vale o ano da URL")
+        # depois da virada o padrao e o ano novo (pela data dos dados, D+2)
+        St.session_state, St.query_params = {"exercicio_ativo": (2026, 2027)}, {}
+        self.assertEqual(no_dia(2027, 1, 10)["exercicio_em_uso"](so_um_ano=True), (2027,))
+        self.assertEqual(no_dia(2027, 1, 2)["exercicio_em_uso"](so_um_ano=True), (2026,), "dia 2: os dados ainda sao de dezembro")
+        # o seletor: tres opcoes na barra lateral, duas na TV; o par se chama "2026 x 2027"
+        ns["seletor_de_exercicio"](Lugar(), "sel_exercicio")
+        ns["seletor_de_exercicio"](Lugar(), "tv_sel_exercicio", rotulo="Exercício", so_um_ano=True)
+        self.assertEqual(desenhados[0], ("Exercício:", [(2026,), (2027,), (2026, 2027)], ["2026", "2027", "2026 × 2027"]))
+        self.assertEqual(desenhados[1], ("Exercício", [(2026,), (2027,)], ["2026", "2027"]))
+        self.assertEqual(St.session_state["sel_exercicio"], (2026, 2027), "o seletor mostra o exercicio em uso")
+        self.assertEqual(St.session_state["tv_sel_exercicio"], (2026,))
+
+    # ------------------------------------------------------------ as escolhas
+    def test_bases_e_como_a_tela_abre(self):
+        self.assertEqual(self.ns["nome_do_lado"]("realizado", 2026), "Realizado 2026")
+        self.assertEqual(self.ns["nome_do_lado"]("orcado", 2027), "Orçado 2027")
+        bases = self.ns["bases_da_comparacao"](2026, 2027)
+        self.assertEqual(bases, [("Realizado 2027 × Realizado 2026", ("realizado", "realizado")),
+                                 ("Orçado 2027 × Realizado 2026", ("realizado", "orcado")),
+                                 ("Orçado 2027 × Orçado 2026", ("orcado", "orcado"))])
+        padrao = self.ns["padrao_da_comparacao"]
+        # a virada: o ano novo nao tem mes fechado -> o orcado dele contra o realizado do anterior, ano completo
+        self.assertEqual(padrao(self.cols, 2027, date(2026, 12, 31)), (1, "Ano completo", 12))
+        self.assertEqual(padrao(self.cols, 2027, date(2027, 1, 20)), (1, "Ano completo", 12), "janeiro em aberto nao e mes fechado")
+        # com mes fechado: realizado contra realizado, ate o ultimo mes fechado
+        self.assertEqual(padrao(self.cols, 2027, date(2027, 2, 1)), (0, "Acumulado até o mês", 1))
+        self.assertEqual(padrao(self.cols, 2027, date(2027, 3, 10)), (0, "Acumulado até o mês", 2))
+        self.assertEqual(padrao(self.cols, 2027, date(2028, 1, 5)), (0, "Acumulado até o mês", 12))
+
+    def test_meses_e_rotulos_do_periodo(self):
+        meses = self.ns["meses_da_comparacao"]
+        self.assertEqual(meses("Ano completo"), list(range(1, 13)))
+        self.assertEqual(meses("Acumulado até o mês", 3), [1, 2, 3]); self.assertEqual(meses("Só o mês", 3), [3])
+        self.assertEqual(meses("Acumulado até o mês", 40), list(range(1, 13)), "mes fora da faixa nao estoura")
+        self.assertEqual(meses("Só o mês", 0), [12], "sem mes, vale dezembro")
+        self.assertEqual(meses("Meses escolhidos", None, [11, 1, 3, 3]), [1, 3, 11], "em ordem de calendario, sem repetir")
+        self.assertEqual(meses("Meses escolhidos", None, []), [])
+        extenso, rotulo = self.ns["lista_de_meses_por_extenso"], self.ns["rotulo_dos_meses_comparados"]
+        self.assertEqual(extenso([1, 2, 3]), "Janeiro a Março"); self.assertEqual(extenso([3]), "Março")
+        self.assertEqual(extenso([1, 2]), "Janeiro a Fevereiro"); self.assertEqual(extenso([1, 3, 11]), "Janeiro, Março e Novembro")
+        self.assertEqual(extenso([]), "")
+        self.assertEqual(rotulo(range(1, 13)), "Ano completo"); self.assertEqual(rotulo([]), "Nenhum mês")
+        self.assertEqual(rotulo([12]), "Dezembro"); self.assertEqual(rotulo([1, 2, 3, 4]), "Janeiro a Abril")
+        colunas = self.ns["colunas_do_ano_nos_meses"]
+        self.assertEqual(colunas(2027, [1, 2, 12]), ["01/2027", "02/2027", "12/2027"])
+        self.assertEqual(colunas(2026, [1, 2, 3], {"01/2026", "03/2026", "01/2027"}), ["01/2026", "03/2026"], "so as que os dados tem")
+        # o MESMO periodo aplicado a cada ano: nunca as colunas dos dois juntas
+        self.assertEqual(set(colunas(2026, [1, 2])) & set(colunas(2027, [1, 2])), set())
+
+    # ---------------------------------------------------------------- as contas
+    def test_variacao_e_leitura_de_gasto(self):
+        variacao = self.ns["variacao_percentual"]
+        self.assertAlmostEqual(variacao(100.0, 110.0), 10.0); self.assertAlmostEqual(variacao(200.0, 150.0), -25.0)
+        # custo e numero negativo: gastar MAIS da variacao negativa (a leitura do AH da DRE)
+        self.assertAlmostEqual(variacao(-100.0, -110.0), -10.0); self.assertAlmostEqual(variacao(-100.0, -80.0), 20.0)
+        self.assertAlmostEqual(variacao(-100.0, 50.0), 150.0, "a base e o MODULO do ano anterior")
+        for sem_base in (0, 0.0, None, float("nan")):
+            self.assertIsNone(variacao(sem_base, 50.0), "sem base nao existe percentual")
+        gasto = self.ns["como_gasto_da_dre"]
+        self.assertEqual(gasto(-150.0), 150.0, "custo vira gasto positivo")
+        self.assertEqual(gasto(40.0), -40.0, "credito dentro do custo DIMINUI o gasto: troca de sinal, nao modulo")
+        self.assertEqual(str(gasto(0.0)), "0.0", "zero nao pode virar '-0.0' na tela")
+
+    def test_tabela_um_ano_ao_lado_do_outro(self):
+        a = {"1 - Receita Operacional Bruta": 1000.0, "4 - Custo das Vendas": -400.0, "10 - Despesas com Escritório": 0.0,
+             "8.9 - Nova": 0.0}
+        b = {"1 - Receita Operacional Bruta": 1200.0, "4 - Custo das Vendas": -500.0, "10 - Despesas com Escritório": 0.0,
+             "8.9 - Nova": -30.0}
+        linhas = list(a)
+        tabela = self.ns["tabela_da_comparacao"](linhas, a.get, b.get, "Realizado 2026", "Orçado 2027", 1000.0, 1200.0)
+        self.assertEqual(list(tabela[0]), ["Conta / Linha DRE", "Realizado 2026 (R$)", "AV 2026 (%)", "Orçado 2027 (R$)",
+                                           "AV 2027 (%)", "Variação (R$)", "Variação (%)"])
+        receita, custo, zerada, nova = tabela
+        self.assertEqual((receita["Realizado 2026 (R$)"], receita["Orçado 2027 (R$)"], receita["Variação (R$)"]), (1000.0, 1200.0, 200.0))
+        self.assertAlmostEqual(receita["Variação (%)"], 20.0); self.assertAlmostEqual(receita["AV 2027 (%)"], 100.0)
+        # o custo fica com o sinal da DRE; a AV de cada ano e sobre a receita bruta DO PROPRIO ano
+        self.assertEqual((custo["Realizado 2026 (R$)"], custo["Orçado 2027 (R$)"], custo["Variação (R$)"]), (-400.0, -500.0, -100.0))
+        self.assertAlmostEqual(custo["AV 2026 (%)"], -40.0); self.assertAlmostEqual(custo["AV 2027 (%)"], -500.0 / 1200.0 * 100)
+        self.assertAlmostEqual(custo["Variação (%)"], -25.0, msg="gastar mais piora o resultado: variacao negativa")
+        # sem base (o ano anterior e zero) nao ha percentual -- nem 0%, nem infinito
+        self.assertTrue(pd.isna(zerada["Variação (%)"])); self.assertEqual(zerada["Variação (R$)"], 0.0)
+        self.assertTrue(pd.isna(nova["Variação (%)"])); self.assertEqual(nova["Variação (R$)"], -30.0)
+        # nada e somado entre os anos: nenhum numero da linha e a soma dos dois
+        self.assertNotIn(2200.0, receita.values())
+        sem_receita = self.ns["tabela_da_comparacao"](linhas[:1], a.get, b.get, "Realizado 2026", "Orçado 2027")
+        self.assertEqual((sem_receita[0]["AV 2026 (%)"], sem_receita[0]["AV 2027 (%)"]), (0.0, 0.0), "sem receita, a AV e zero e nao erro")
+
+    def test_tabela_do_departamento_de_custo_le_gasto(self):
+        a = {"8.3 - Pessoal": -900.0, "8.3.1 - Salário": -1000.0, "8.3.2 - Desconto INSS": 100.0}
+        b = {"8.3 - Pessoal": -1050.0, "8.3.1 - Salário": -1200.0, "8.3.2 - Desconto INSS": 150.0}
+        tabela = self.ns["tabela_da_comparacao"](list(a), a.get, b.get, "Realizado 2026", "Orçado 2027", 10000.0, 12000.0,
+                                                 como_gasto=True)
+        pessoal, salario, desconto = tabela
+        self.assertEqual((pessoal["Realizado 2026 (R$)"], pessoal["Orçado 2027 (R$)"], pessoal["Variação (R$)"]), (900.0, 1050.0, 150.0))
+        self.assertAlmostEqual(pessoal["Variação (%)"], 150.0 / 900.0 * 100, msg="positivo = gasto MAIOR")
+        self.assertAlmostEqual(pessoal["AV 2026 (%)"], 9.0)
+        # o credito aparece NEGATIVO (diminui o gasto), e as contas finais somam o grupo
+        self.assertEqual((desconto["Realizado 2026 (R$)"], desconto["Orçado 2027 (R$)"]), (-100.0, -150.0))
+        self.assertEqual(salario["Realizado 2026 (R$)"] + desconto["Realizado 2026 (R$)"], pessoal["Realizado 2026 (R$)"])
+        self.assertEqual(salario["Orçado 2027 (R$)"] + desconto["Orçado 2027 (R$)"], pessoal["Orçado 2027 (R$)"])
+
+    def test_avisos_de_realizado_incompleto(self):
+        avisos = self.ns["ressalvas_da_comparacao"]
+        ano = list(range(1, 13))
+        # a virada: orcado do ano novo contra o realizado de um dezembro ainda em aberto
+        self.assertEqual(avisos((2026, 2027), ("realizado", "orcado"), ano, date(2026, 12, 31), 2),
+                         ["**Dezembro de 2026** está em aberto: o realizado dele vai até 29/12 (os dados chegam D+2)."])
+        # orcado nao tem ressalva: esta inteiro desde o primeiro dia
+        self.assertEqual(avisos((2026, 2027), ("orcado", "orcado"), ano, date(2026, 12, 31), 2), [])
+        # realizado contra realizado no ano inteiro, em marco do ano novo
+        dois = avisos((2026, 2027), ("realizado", "realizado"), ano, date(2027, 3, 10), 2)
+        self.assertEqual(len(dois), 2)
+        self.assertEqual(dois[0], "**Abril a Dezembro de 2027** ainda não começaram: o realizado deles é só o que já foi "
+                                  "lançado antecipado, e a comparação pesa contra 2027.")
+        self.assertEqual(dois[1], "**Março de 2027** está em aberto: o realizado dele vai até 08/03 (os dados chegam D+2).")
+        # so meses fechados dos dois lados: nenhuma ressalva
+        self.assertEqual(avisos((2026, 2027), ("realizado", "realizado"), [1, 2], date(2027, 3, 10), 2), [])
+        # um mes so no futuro: singular
+        um = avisos((2026, 2027), ("realizado", "realizado"), [1, 2, 3, 4], date(2027, 3, 10), 2)
+        self.assertTrue(um[0].startswith("**Abril de 2027** ainda não começou: o realizado dele é só"), um[0])
+        # mes aberto, mas a data dos dados ainda esta no mes anterior: nao ha realizado dele
+        cedo = avisos((2026, 2027), ("realizado", "realizado"), [3], date(2027, 3, 1), 2)
+        self.assertEqual(cedo, ["**Março de 2027** está em aberto: ainda não há realizado dele na planilha (os dados chegam D+2)."])
+        # no ano de 2026 inteiro visto de 2027 nada esta em aberto
+        self.assertEqual(avisos((2026, 2027), ("realizado", "orcado"), ano, date(2027, 1, 5), 2), [])
+
+    def test_aviso_do_mes_recente_sem_receita(self):
+        """Nos primeiros dias de janeiro a DRE do mes ainda nao entrou na
+        planilha: o realizado tem custo (o DIARIO chega todo dia) e receita
+        ZERO, e a comparacao leria 'receita 100% abaixo de 2026'. O aviso so
+        olha o mes corrente e o anterior: receita zero num mes antigo e fato
+        (a loja nao existia), nao atraso."""
+        avisos = self.ns["ressalvas_da_comparacao"]
+        tabela = {(0, m): 100.0 for m in range(1, 13)}          # 2026: receita em todo mes
+        tabela.update({(1, m): 0.0 for m in range(1, 13)})      # 2027: nada ainda
+        receita = lambda posicao, mes: tabela[(posicao, mes)]
+        rr = ("realizado", "realizado")
+        frase = ("**Janeiro de 2027** está sem receita no realizado desta visão: se a DRE do mês ainda não entrou na "
+                 "planilha, a comparação pesa contra 2027.")
+        # janeiro aberto, dados ate o dia 3: avisa do mes em aberto E da receita que nao chegou
+        dia5 = avisos((2026, 2027), rr, [1], date(2027, 1, 5), 2, receita)
+        self.assertEqual(dia5, ["**Janeiro de 2027** está em aberto: o realizado dele vai até 03/01 (os dados chegam D+2).", frase])
+        # dia 1: a data dos dados ainda e dezembro -- "nao ha realizado dele" ja diz tudo
+        dia1 = avisos((2026, 2027), rr, [1], date(2027, 1, 1), 2, receita)
+        self.assertEqual(dia1, ["**Janeiro de 2027** está em aberto: ainda não há realizado dele na planilha (os dados chegam D+2)."])
+        # janeiro ja fechou (3 de fevereiro) e a DRE dele nao entrou
+        self.assertIn(frase, avisos((2026, 2027), rr, [1], date(2027, 2, 3), 2, receita))
+        fev = avisos((2026, 2027), rr, [1, 2], date(2027, 2, 3), 2, receita)
+        self.assertIn("**Janeiro a Fevereiro de 2027** estão sem receita no realizado desta visão: se a DRE desses meses ainda não "
+                      "entrou na planilha, a comparação pesa contra 2027.", fev)
+        # com a receita lancada, nada
+        tabela[(1, 1)] = 80.0
+        self.assertEqual(avisos((2026, 2027), rr, [1], date(2027, 2, 3), 2, receita), [])
+        # mes antigo sem receita nao e atraso: em abril, janeiro zerado nao gera aviso
+        tabela[(1, 1)] = 0.0
+        self.assertEqual(avisos((2026, 2027), rr, [1], date(2027, 4, 20), 2, receita), [])
+        # os dois lados sem receita (um escritorio): nao ha o que avisar
+        vazio = lambda posicao, mes: 0.0
+        self.assertEqual(avisos((2026, 2027), rr, [1], date(2027, 2, 3), 2, vazio), [])
+        # o orcado nao tem esse aviso, e o lado realizado de 2026 so e olhado no seu mes recente (dezembro)
+        self.assertEqual(avisos((2026, 2027), ("realizado", "orcado"), list(range(1, 13)), date(2027, 1, 5), 2, receita), [])
+        tabela[(0, 12)], tabela[(1, 12)] = 0.0, 50.0
+        dez = avisos((2026, 2027), ("realizado", "orcado"), list(range(1, 13)), date(2027, 1, 5), 2, receita)
+        self.assertEqual(dez, ["**Dezembro de 2026** está sem receita no realizado desta visão: se a DRE do mês ainda não entrou na "
+                               "planilha, a comparação pesa contra 2026."])
+        # sem a funcao da receita (departamento de custo) a regra nao roda
+        self.assertEqual(avisos((2026, 2027), rr, [1], date(2027, 2, 3), 2), [])
+        i = FONTE.index("def renderizar_comparacao_de_anos("); tela = FONTE[i:FONTE.index("\n# 5. BARRA LATERAL", i)]
+        self.assertIn("None if como_gasto else _receita_do_lado_no_mes)", tela)
+
+    def test_serie_do_grafico_nao_desenha_o_que_nao_existe(self):
+        serie = self.ns["serie_mensal_da_comparacao"]
+        existentes = set(self.cols) - {"12/2027"}
+        valor = lambda coluna: float(coluna[:2])
+        real_27 = serie(valor, 2027, "realizado", date(2027, 3, 10), existentes)
+        self.assertEqual(real_27, [1.0, 2.0, 3.0] + [None] * 9, "realizado de mes que nao comecou nao vira barra")
+        orc_27 = serie(valor, 2027, "orcado", date(2027, 3, 10), existentes)
+        self.assertEqual(orc_27, [float(m) for m in range(1, 12)] + [None], "orcado desenha o ano todo; sem coluna, sem barra")
+        self.assertEqual(serie(valor, 2026, "realizado", date(2027, 3, 10), existentes), [float(m) for m in range(1, 13)])
+        self.assertEqual(serie(valor, 2027, "realizado", date(2026, 12, 31), existentes), [None] * 12)
+        # os mesmos numeros em tabela: um mes por linha; sem um dos anos, a variacao fica vazia
+        real_26 = serie(valor, 2026, "realizado", date(2027, 3, 10), existentes)
+        tabela = self.ns["tabela_mensal_da_comparacao"](real_26, real_27, "Realizado 2026", "Realizado 2027")
+        self.assertEqual(len(tabela), 12); self.assertEqual([l["Mês"] for l in tabela[:3]], ["Janeiro", "Fevereiro", "Março"])
+        self.assertEqual(list(tabela[0]), ["Mês", "Realizado 2026 (R$)", "Realizado 2027 (R$)", "Variação (R$)", "Variação (%)"])
+        self.assertEqual((tabela[2]["Realizado 2026 (R$)"], tabela[2]["Realizado 2027 (R$)"], tabela[2]["Variação (R$)"]), (3.0, 3.0, 0.0))
+        abril = tabela[3]
+        self.assertEqual(abril["Realizado 2026 (R$)"], 4.0)
+        self.assertTrue(pd.isna(abril["Realizado 2027 (R$)"]) and pd.isna(abril["Variação (R$)"]) and pd.isna(abril["Variação (%)"]),
+                        "abril de 2027 nao comecou: nao ha o que comparar")
+        dobro = self.ns["tabela_mensal_da_comparacao"]([10.0, 0.0] + [None] * 10, [15.0, 7.0] + [None] * 10, "A 2026", "B 2027")
+        self.assertAlmostEqual(dobro[0]["Variação (%)"], 50.0); self.assertEqual(dobro[0]["Variação (R$)"], 5.0)
+        self.assertEqual(dobro[1]["Variação (R$)"], 7.0); self.assertTrue(pd.isna(dobro[1]["Variação (%)"]), "sem base, sem percentual")
+
+    def test_cartoes_da_empresa(self):
+        a = {"1 - Receita Operacional Bruta": 133251578.80, "3 - Receita Operacional Liquida": 126867365.63, "11 - EBITDA": 32269059.02}
+        b = {"1 - Receita Operacional Bruta": 139605045.31, "3 - Receita Operacional Liquida": 132008430.86, "11 - EBITDA": 28710939.84}
+        cartoes = self.ns["cartoes_da_comparacao"](lambda l, e=False: a[l], lambda l, e=False: b[l], "Realizado 2026", "Orçado 2027")
+        self.assertEqual([c["label"] for c in cartoes], ["RECEITA BRUTA · ORÇADO 2027", "RECEITA LÍQUIDA · ORÇADO 2027",
+                                                         "EBITDA · ORÇADO 2027", "MARGEM EBITDA · ORÇADO 2027"])
+        cores = self.ns["COLORS"]
+        self.assertEqual(cartoes[0]["value"], "R$ 139.605.045,31"); self.assertEqual(cartoes[0]["value_color"], cores["positive"])
+        self.assertEqual(cartoes[0]["subtext"], "Realizado 2026: R$ 133.251.578,80 · <b>+4,8%</b>")
+        self.assertEqual(cartoes[2]["value"], "R$ 28.710.939,84"); self.assertEqual(cartoes[2]["value_color"], cores["negative"])
+        self.assertIn("<b>−11,0%</b>", cartoes[2]["subtext"])
+        # a margem e sobre a receita BRUTA, e a diferenca sai dos percentuais como estao escritos (20,6 - 24,2 = -3,6)
+        self.assertEqual(cartoes[3]["value"], "20,6%"); self.assertEqual(cartoes[3]["subtext"], "Realizado 2026: 24,2% · <b>−3,6 p.p.</b>")
+        # o valor em destaque e o do ano novo, NUNCA a soma dos dois
+        self.assertNotIn("272.856.624,11", " ".join(str(c) for c in cartoes))
+        igual = self.ns["_cartao_da_comparacao"]("X", 10.0, 10.0, "Realizado 2026")
+        self.assertEqual(igual["value_color"], cores["text_muted"]); self.assertIn("+0,0%", igual["subtext"])
+        self.assertIn("sem base de comparação", self.ns["_cartao_da_comparacao"]("X", 0.0, 10.0, "Realizado 2026")["subtext"])
+        menos_e_melhor = self.ns["_cartao_da_comparacao"]("X", 10.0, 12.0, "Realizado 2026", maior_e_melhor=False)
+        self.assertEqual(menos_e_melhor["value_color"], cores["negative"])
+
+    def test_cartoes_do_departamento_de_custo(self):
+        raiz = ["8.3 - Pessoal", "6.1 - Comissões sobre Vendas"]
+        finais = ["8.3.1 - Salário", "8.3.2 - Desconto INSS", "6.1 - Comissões sobre Vendas"]
+        a = {"1 - Receita Operacional Bruta": 10000.0, "8.3 - Pessoal": -900.0, "8.3.1 - Salário": -1000.0,
+             "8.3.2 - Desconto INSS": 100.0, "6.1 - Comissões sobre Vendas": -300.0}
+        b = {"1 - Receita Operacional Bruta": 12000.0, "8.3 - Pessoal": -1050.0, "8.3.1 - Salário": -1300.0,
+             "8.3.2 - Desconto INSS": 250.0, "6.1 - Comissões sobre Vendas": -290.0}
+        cartoes = self.ns["cartoes_da_comparacao"](lambda l, e=False: a[l], lambda l, e=False: b[l], "Realizado 2026",
+                                                   "Orçado 2027", raiz, finais)
+        cores = self.ns["COLORS"]
+        self.assertEqual([c["label"] for c in cartoes], ["GASTO DO DEPARTAMENTO · ORÇADO 2027", "PESO NA RECEITA BRUTA · ORÇADO 2027",
+                                                         "MAIOR AUMENTO DE GASTO", "MAIOR REDUÇÃO DE GASTO"])
+        # o gasto soma as RAIZES (1.200 -> 1.340), nao raiz + sublinha
+        self.assertEqual(cartoes[0]["value"], "R$ 1.340,00"); self.assertIn("Realizado 2026: R$ 1.200,00", cartoes[0]["subtext"])
+        self.assertEqual(cartoes[0]["value_color"], cores["negative"], "gastar mais e ruim")
+        self.assertEqual(cartoes[1]["value"], "11,2%"); self.assertIn("12,0%", cartoes[1]["subtext"])
+        self.assertEqual(cartoes[1]["value_color"], cores["positive"], "o peso na receita caiu")
+        # a maior alta e a maior queda saem das contas FINAIS; o credito que cresce e REDUCAO de gasto
+        self.assertEqual((cartoes[2]["value"], cartoes[2]["subtext"]), ("R$ 300,00", "Salário"))
+        self.assertEqual((cartoes[3]["value"], cartoes[3]["subtext"]), ("R$ 150,00", "Desconto INSS"))
+        # sem a lista das finais valem as raizes; sem conta naquela direcao, travessao
+        so_raiz = self.ns["cartoes_da_comparacao"](lambda l, e=False: a[l], lambda l, e=False: b[l], "Realizado 2026",
+                                                   "Orçado 2027", raiz)
+        self.assertEqual((so_raiz[2]["value"], so_raiz[2]["subtext"]), ("R$ 150,00", "Pessoal"))
+        self.assertEqual((so_raiz[3]["value"], so_raiz[3]["subtext"]), ("R$ 10,00", "Comissões sobre Vendas"))
+        parado = self.ns["cartoes_da_comparacao"](lambda l, e=False: a[l], lambda l, e=False: a[l], "Realizado 2026",
+                                                  "Realizado 2027", raiz, finais)
+        self.assertEqual([c["value"] for c in parado[2:]], ["—", "—"])
+
+    def test_por_unidade_cada_ano_da_planilha_do_seu_lado(self):
+        def aba(receita, ebitda, pessoal, credito):
+            linhas = {"1 - Receita Operacional Bruta": receita, "11 - EBITDA": ebitda, "8.3 - Pessoal": pessoal,
+                      "8.9 - Estorno": credito}
+            return pd.DataFrame({"Nome": list(linhas), "01/2026": [v[0] for v in linhas.values()],
+                                 "02/2026": [v[1] for v in linhas.values()], "01/2027": [v[2] for v in linhas.values()],
+                                 "02/2027": [v[3] for v in linhas.values()]})
+        #                 jan/26 fev/26 jan/27 fev/27
+        orc_a = aba((90, 90, 110, 110), (9, 9, 11, 11), (-20, -20, -25, -25), (0, 0, 0, 0))
+        real_a = aba((100, 100, 120, 0), (10, 10, 12, 0), (-21, -21, -30, 0), (1, 1, 5, 0))
+        orc_b = aba((0, 0, 50, 50), (0, 0, 5, 5), (0, 0, -8, -8), (0, 0, 0, 0))
+        real_b = aba((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0))
+        lojas = {"LJ A": (orc_a, real_a), "LJ NOVA": (orc_b, real_b)}
+        por = self.ns["comparacao_por_unidade"]
+        # orcado do ano novo contra o realizado do anterior, janeiro e fevereiro
+        tab = por(lojas, ("realizado", "orcado"), ["01/2026", "02/2026"], ["01/2027", "02/2027"], "Realizado 2026", "Orçado 2027")
+        self.assertEqual(list(tab[0]), ["Unidade", "Receita 2026 (R$)", "Receita 2027 (R$)", "Var. rec. (%)",
+                                        "EBITDA 2026 (R$)", "EBITDA 2027 (R$)", "Var. EBITDA (R$)", "Var. EBITDA (%)"])
+        # a receita das unidades e a BRUTA (a do ranking de unidades e a regua dos percentuais), e a tela diz isso
+        self.assertIn('else "Receita bruta e EBITDA de cada unidade.")', FONTE)
+        i = FONTE.index("def comparacao_por_unidade("); corpo = FONTE[i:FONTE.index("\ndef ", i + 10)]
+        self.assertIn("rec_a, rec_b = numero(lado_a, LINHA_RECEITA_DOS_PERCENTUAIS, colunas_a), "
+                      "numero(lado_b, LINHA_RECEITA_DOS_PERCENTUAIS, colunas_b)", corpo)
+        loja_a, nova = tab
+        self.assertEqual((loja_a["Receita 2026 (R$)"], loja_a["Receita 2027 (R$)"]), (200.0, 220.0),
+                         "2026 sai do REALIZADO e 2027 do ORCADO, cada um das colunas do seu ano")
+        self.assertAlmostEqual(loja_a["Var. rec. (%)"], 10.0)
+        self.assertEqual((loja_a["EBITDA 2026 (R$)"], loja_a["EBITDA 2027 (R$)"], loja_a["Var. EBITDA (R$)"]), (20.0, 22.0, 2.0))
+        # loja que nao existia: sem base nao ha percentual
+        self.assertEqual((nova["Receita 2026 (R$)"], nova["Receita 2027 (R$)"]), (0.0, 100.0))
+        self.assertTrue(pd.isna(nova["Var. rec. (%)"])); self.assertTrue(pd.isna(nova["Var. EBITDA (%)"]))
+        # realizado contra realizado so de janeiro
+        jan = por(lojas, ("realizado", "realizado"), ["01/2026"], ["01/2027"], "Realizado 2026", "Realizado 2027")
+        self.assertEqual((jan[0]["Receita 2026 (R$)"], jan[0]["Receita 2027 (R$)"]), (100.0, 120.0))
+        # departamento de custo: o gasto e a soma das raizes com o sinal trocado (o estorno diminui)
+        dept = por(lojas, ("realizado", "realizado"), ["01/2026"], ["01/2027"], "Realizado 2026", "Realizado 2027",
+                   ["8.3 - Pessoal", "8.9 - Estorno"])
+        self.assertEqual(list(dept[0]), ["Unidade", "Gasto Realizado 2026 (R$)", "Gasto Realizado 2027 (R$)", "Var. (R$)", "Var. (%)"])
+        self.assertEqual((dept[0]["Gasto Realizado 2026 (R$)"], dept[0]["Gasto Realizado 2027 (R$)"], dept[0]["Var. (R$)"]), (20.0, 25.0, 5.0))
+        self.assertAlmostEqual(dept[0]["Var. (%)"], 25.0)
+        self.assertEqual(str(dept[1]["Gasto Realizado 2026 (R$)"]), "0.0"); self.assertTrue(pd.isna(dept[1]["Var. (%)"]))
+
+    def test_celula_sem_valor_vira_travessao_na_tabela(self):
+        """Variacao sem base e celula vazia, e o Streamlit escreve 'None' nela.
+        mostrar_tabela pede o travessao -- e, em versao do Streamlit que ainda
+        nao aceita o texto do vazio, a tabela sai como sempre saiu."""
+        vistos = []
+
+        class StNovo:
+            def dataframe(self, df, *a, placeholder=None, **k):
+                vistos.append(("novo", placeholder, sorted(k))); return "evento"
+
+            def download_button(self, *a, **k):
+                pass
+
+        class StAntigo(StNovo):
+            def dataframe(self, df, *a, **k):
+                if "placeholder" in k:
+                    raise TypeError("dataframe() got an unexpected keyword argument 'placeholder'")
+                vistos.append(("antigo", None, sorted(k))); return "evento"
+
+        class StQuebrado(StNovo):
+            def dataframe(self, df, *a, **k):
+                raise TypeError("erro de verdade")
+
+        df = pd.DataFrame({"a": [1.0, float("nan")]})
+        mostrar = self.ns["mostrar_tabela"]
+        self.ns["st"] = StNovo()
+        self.assertEqual(mostrar(df, hide_index=True, texto_do_vazio="—"), "evento")
+        self.assertEqual(mostrar(df, hide_index=True), "evento")
+        self.ns["st"] = StAntigo()
+        self.assertEqual(mostrar(df, hide_index=True, texto_do_vazio="—"), "evento")
+        self.assertEqual(vistos, [("novo", "—", ["hide_index"]), ("novo", None, ["hide_index"]), ("antigo", None, ["hide_index"])])
+        self.ns["st"] = StQuebrado()
+        with self.assertRaises(TypeError):
+            mostrar(df, texto_do_vazio="—")
+        with self.assertRaises(TypeError):
+            mostrar(df)
+        self.ns["st"] = _ST_MUDO
 
 
 if __name__ == "__main__":
