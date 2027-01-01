@@ -1,5 +1,5 @@
 {
- "data": "2026-12-31",
+ "data": "2027-01-01",
  "meses": {
   "01/2026": {
    "3 - Receita Operacional Liquida": 7498373.2,
@@ -429,6 +429,45 @@
    "8.6 - Despesas Administrativas": -81780.7,
    "8.7 - Despesas Gerais": -36314.770000000004,
    "8.8 - Serviços de Terceiros": -464673.28
+  },
+  "12/2026": {
+   "3 - Receita Operacional Liquida": 12523505.48,
+   "2 - Deduções da Receita Operacional Bruta": 0.0,
+   "4 - Custo das Vendas": -5108277.48,
+   "11 - EBITDA": 4263911.17,
+   "6.1 - Comissões sobre Vendas": 0.0,
+   "6.2 - Taxa com Cartão de Crédito / Débito": -97824.68,
+   "6.3 - POS Cartões": -73283.17,
+   "6.4 - Taxa Omnichannel": 0.0,
+   "6.5 - Taxa de Emissão de Boleto / Boleto Garantido": -200337.63999999998,
+   "6.6 - Material de Embalagem": -141481.75000000003,
+   "6.7 - Material Auxiliar de Embalagem (MAE)": 0.0,
+   "6.8 - Serviço de Entrega": -2464.62,
+   "6.9 - GB Envios": 0.0,
+   "6.10 - Material Gráfico VM (Visual merchandising)": 0.0,
+   "6.11 - Catálogos e Revistas": -34548.19,
+   "6.12 - Brindes / Incentivos": 0.0,
+   "6.13 - Amostras": 0.0,
+   "6.14 - Flaconetes": -1254.8200000000002,
+   "6.15 - Displays": 0.0,
+   "6.16 - Vitrines": -36169.65,
+   "6.17 - Precificadores": 0.0,
+   "6.18 - Aplicadores Descartáveis": 0.0,
+   "6.19 - Perdas de Estoque": 0.0,
+   "6.20 - Mercadorias para Demonstração": -19803.06,
+   "6.21 - Fidelidade Marketplace (Meu Clube Multi)": -12221.900000000001,
+   "6.22 - Taxa de Remuneração de Esforços de Tech (RET)": -704.72,
+   "6.23 - Infra Estrutura Tecnológica (VSAT)": 0.0,
+   "6.24 - Esforços de Marketing": -339053.73000000004,
+   "6.25 - PDD": 0.0,
+   "8.1 - Despesas Estruturais": -98327.47,
+   "8.2 - Despesas com Comunicação": -19368.800000000003,
+   "8.3 - Pessoal": -1124548.02,
+   "8.4 - Taxa de Ocupação": -380741.36000000004,
+   "8.5 - Despesas com Veículos": -5835.549999999999,
+   "8.6 - Despesas Administrativas": -49490.59,
+   "8.7 - Despesas Gerais": -15833.690000000002,
+   "8.8 - Serviços de Terceiros": -498023.42000000004
   }
  }
 }
